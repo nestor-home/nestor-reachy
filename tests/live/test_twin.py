@@ -9,7 +9,7 @@ import asyncio
 import itertools
 import math
 import time
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from nestor_satellite import Behavior, Expression, Waking
@@ -21,10 +21,15 @@ pytestmark = pytest.mark.live
 
 
 async def twin() -> tuple[SafeRobot, Any]:
+    """The driver's robot, and a second client of the daemon that reads the simulated motors back."""
     robot = await connect()
     if robot is None:
         pytest.skip("no simulated Reachy Mini daemon: run `nestor-reachy twin --headless`")
-    return robot, cast(Any, robot)._robot._mini  # read the motors back, below the safety boundary
+    from reachy_mini import ReachyMini
+
+    reader = await asyncio.to_thread(ReachyMini, connection_mode="localhost_only", spawn_daemon=False,
+                                     media_backend="no_media", automatic_body_yaw=False, timeout=5)  # fmt: skip
+    return robot, reader
 
 
 async def read(mini: Any) -> tuple[float, float, float]:

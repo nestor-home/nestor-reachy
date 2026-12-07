@@ -23,13 +23,15 @@ the same).
 import argparse
 import asyncio
 import contextlib
+import fcntl
 import logging
 import os
 import shutil
 import signal
-import subprocess
 import sys
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Generator, Sequence
+from pathlib import Path
 from typing import cast
 
 from nestor_satellite import InvalidEnrollment, PairingFailed
@@ -109,15 +111,21 @@ async def serve(args: argparse.Namespace) -> None:
     )
     loop = asyncio.get_running_loop()
     running = cast(asyncio.Task[None], asyncio.current_task())
-    handlers = {
-        signal.SIGQUIT: satellite.halt,  # P4: the motors off at once
-        signal.SIGTERM: running.cancel,  # P3: a soft stop on the way out
-    }
+
+    def leave() -> None:
+        """P3: a soft stop on the way out; asked again while it lies down, the motors off at once (P4)."""
+        if running.cancelling():
+            satellite.halt()
+        else:
+            running.cancel()
+
+    handlers = {signal.SIGQUIT: satellite.halt, signal.SIGTERM: leave, signal.SIGINT: leave}
     for number, handler in handlers.items():
         loop.add_signal_handler(number, handler)
     talking = asyncio.create_task(follow_stdin(satellite.satellite, talking=True)) if args.enter_to_talk else None
     try:
-        await satellite.run()
+        with _driving(args.daemon):  # from now on, `nestor-reachy stop` reaches it
+            await satellite.run()
     finally:
         if talking is not None:
             talking.cancel()
@@ -125,12 +133,53 @@ async def serve(args: argparse.Namespace) -> None:
             loop.remove_signal_handler(number)
 
 
-async def emergency_stop(daemon: str) -> bool:
-    """P4 from another terminal: every running driver is told (SIGQUIT), so that none turns the motors on again, then
-    the daemon turns them off, even under a driver that hangs. Whether the daemon did."""
-    with contextlib.suppress(FileNotFoundError):  # no pkill: the daemon turns the motors off all the same
-        subprocess.run(["pkill", "-QUIT", "-f", "nestor-reachy run"], check=False)
-    return await stop(daemon)
+async def emergency_stop(daemon: str) -> tuple[int, bool]:
+    """P4 from another terminal: the drivers of this daemon run by this user are told (SIGQUIT), so that none turns
+    the motors on again, then the daemon turns them off, even under a driver that hangs. How many drivers were told,
+    and whether the daemon cut the motors."""
+    daemon = _key(daemon)
+    told = 0
+    with contextlib.suppress(OSError):  # whatever happens here, the daemon turns the motors off below
+        for entry in _drivers().glob("*.pid"):
+            with contextlib.suppress(OSError, ValueError), entry.open() as file:
+                try:  # a running driver holds its file locked: a free lock is a driver gone without cleaning up
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if file.read() == daemon:
+                        os.kill(int(entry.stem), signal.SIGQUIT)
+                        told += 1
+                else:
+                    entry.unlink()
+    return told, await stop(daemon)
+
+
+@contextlib.contextmanager
+def _driving(daemon: str) -> Generator[None]:
+    """This process drives `daemon` for as long as it runs: its pid file, locked while it lives."""
+    listing = _drivers()
+    entry, draft = listing / f"{os.getpid()}.pid", listing / f"{os.getpid()}.draft"
+    with draft.open("w") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)  # locked before it is listed: never taken for a leftover
+        file.write(_key(daemon))
+        file.flush()
+        draft.replace(entry)
+        try:
+            yield
+        finally:
+            entry.unlink(missing_ok=True)
+
+
+def _drivers() -> Path:
+    """Where this user's running drivers are listed, private to them."""
+    root = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"nestor-reachy-{os.getuid()}"
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.stat().st_uid != os.getuid():  # in a shared /tmp, another user could list any of ours to be signalled
+        raise PermissionError(f"{root} belongs to another user")
+    return root
+
+
+def _key(daemon: str) -> str:
+    return daemon.rstrip("/")
 
 
 def _device(value: str | None) -> int | str | None:
@@ -157,7 +206,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         twin(args.headless)
         return
     if args.command == "stop":
-        if not asyncio.run(emergency_stop(args.daemon)):
+        told, cut = asyncio.run(emergency_stop(args.daemon))
+        if not told:
+            print(f"nestor-reachy: no driver of {args.daemon} running as this user was told", file=sys.stderr)
+        if not cut:
             sys.exit(f"nestor-reachy: no Reachy Mini daemon at {args.daemon} turned the motors off")
         return
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")

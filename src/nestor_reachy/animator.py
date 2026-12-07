@@ -129,13 +129,25 @@ class Animator(Body):
 
     async def _animate(self) -> None:
         try:
-            await self._robot.start()
             while not self._robot.halted:  # P4: nothing moves again
                 if self.dormant():
                     await self._robot.rest()
+                elif not self._robot.holding:  # P2, P5: the head rises first, the gestures wait for it
+                    began = self._clock()
+                    await self._robot.start()
+                    self._postpone(self._clock() - began)
                 else:
                     await self._robot.set_target(self.target())
                 await asyncio.sleep(1 / RATE_HZ)
         except Exception as error:  # the body is optional: lose it, not the conversation
             logger.warning("Reachy Mini lost (%s): the satellite goes on without a body", error)
             self.lost = True
+            with contextlib.suppress(Exception):
+                await self._robot.rest()  # whatever is left of it lies down, its motors off
+
+    def _postpone(self, by: float) -> None:
+        """The wiggle and the perk asked while the head rose are shown once it is up, from their start."""
+        if self._identify_at is not None:
+            self._identify_at += by
+        if self._woke_at is not None:
+            self._woke_at += by

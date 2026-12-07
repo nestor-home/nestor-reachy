@@ -12,14 +12,13 @@ from nestor_satellite import (
     TEXT_INPUT,
     PairingMethod,
     RecordingSink,
-    SilenceSource,
 )
 
 from nestor_reachy import REST, ReachySatellite, SafeRobot
 from nestor_reachy.pose import REST_ANTENNAS
 from nestor_reachy.robot import SOFT_S
 
-from .doubles import RecordingRobot
+from .doubles import RecordingRobot, ToneSource
 
 ENGLISH = FluentLocalizer(catalogue_dirs(["nestor"]))  # the suite's checks, as its report names them
 
@@ -35,7 +34,7 @@ class Driver:
     async def __call__(self, launch: Launch) -> None:
         robot = SafeRobot(self.robot) if self.robot is not None else None
         self.reachy = ReachySatellite(launch.url, "salon", robot=robot, tokens=launch.state / "token.json",
-                                      source=SilenceSource(), sink=self.sink, enrollment=launch.pairing_uri,
+                                      source=ToneSource(), sink=self.sink, enrollment=launch.pairing_uri,
                                       environ={}, poll_s=0.1)  # fmt: skip
         await self.reachy.run()
 

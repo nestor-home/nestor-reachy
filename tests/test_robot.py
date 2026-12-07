@@ -1,5 +1,6 @@
 """Connecting to a Reachy Mini, with the daemon and the SDK replaced."""
 
+import math
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -8,7 +9,8 @@ import httpx
 import pytest
 
 from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
-from nestor_reachy.robot import SOFT_S, stop
+from nestor_reachy.pose import travel_s
+from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S, stop
 
 SLEEP_HEAD = "the SDK's sleep pose"
 
@@ -23,17 +25,25 @@ class FakeMini:
         self.calls: list[tuple[Any, ...]] = []
         self.exited = False
         self.gone = False
+        self.pitch, self.z, self.antennas = 24.4, -44.0, [-3.05, 3.05]  # lying on its body, as the SDK leaves it
 
     def _check(self) -> None:
         if self.gone:
             raise ConnectionError("gone")
 
+    def get_current_head_pose(self) -> list[list[float]]:
+        c, s = math.cos(math.radians(self.pitch)), math.sin(math.radians(self.pitch))
+        return [[c, 0, s, 0], [0, 1, 0, 0], [-s, 0, c, self.z / 1000], [0, 0, 0, 1]]
+
+    def get_present_antenna_joint_positions(self) -> list[float]:
+        return self.antennas
+
     def set_target(self, *, head: dict[str, Any], antennas: list[float]) -> None:
         self.calls.append(("set", head, antennas))
 
-    def goto_target(self, *, head: Any, antennas: list[float], duration: float) -> None:
+    def goto_target(self, *, head: Any, antennas: list[float], duration: float, body_yaw: float | None = 0.0) -> None:
         self._check()
-        self.calls.append(("goto", head, antennas, duration))
+        self.calls.append(("goto", head, antennas, duration, body_yaw))
 
     def enable_motors(self) -> None:
         self.calls.append(("torque", True))
@@ -82,9 +92,12 @@ async def test_the_simulated_twin_is_driven_through_the_safety_policy(sdk: list[
     await robot.close()
     (on, start, target, lie_down, off) = mini.calls
     assert on == ("torque", True) and off == ("torque", False) and mini.exited
-    assert start[0] == "goto" and start[1]["pitch"] == 0 and start[2:] == (list(REST.antennas), SOFT_S)
+    rise = MIN_JERK_PEAK * travel_s(Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05)), REST)
+    assert start[0] == "goto" and start[1]["pitch"] == 0 and start[2] == list(REST.antennas)
+    assert start[3] == pytest.approx(rise), "from where it lies, no faster than the speed limit"
     assert target[0] == "set" and 0 < target[1]["roll"] <= 20.0 and target[1]["degrees"] and target[1]["mm"]
-    assert lie_down == ("goto", SLEEP_HEAD, [-3.05, 3.05], SOFT_S)
+    assert lie_down == ("goto", SLEEP_HEAD, [-3.05, 3.05], SOFT_S, None)
+    assert start[4] is None, "the body is never turned"
 
 
 async def test_a_physical_robot_moves_only_with_explicit_consent(sdk: list[FakeMini]) -> None:

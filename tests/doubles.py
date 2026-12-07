@@ -1,47 +1,14 @@
-"""A recording robot, a manual clock, and an animator linked to the core."""
+"""A recording robot, a manual clock, a microphone that hears a tone, and an animator linked to the core."""
 
 import asyncio
+import math
+import struct
 from typing import Any
 
-from nestor_satellite import Behavior
+from nestor_satellite import Behavior, SilenceSource
 
-from nestor_reachy import Animator, Pose, Robot, SafeRobot
-
-
-class RecordingRobot(Robot):
-    """The motors as calls: every target, and every motion or torque change in `events`, in order."""
-
-    def __init__(self, *, fail: bool = False) -> None:
-        self.fail = fail
-        self.targets: list[Pose] = []
-        self.events: list[tuple[Any, ...]] = []
-        self.closed = False
-        self.moving: asyncio.Event | None = None  # set: a goto waits for it before returning
-
-    async def set_target(self, pose: Pose) -> None:
-        self._check()
-        self.targets.append(pose)
-
-    async def goto(self, pose: Pose, duration_s: float) -> None:
-        self._check()
-        self.events.append(("goto", pose, duration_s))
-        if self.moving is not None:
-            await self.moving.wait()
-
-    async def lie_down(self, duration_s: float) -> None:
-        self._check()
-        self.events.append(("lie down", duration_s))
-
-    async def torque(self, on: bool) -> None:
-        self._check()
-        self.events.append(("torque", on))
-
-    async def close(self) -> None:
-        self.closed = True
-
-    def _check(self) -> None:
-        if self.fail:
-            raise ConnectionError("the daemon is gone")
+from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
+from nestor_reachy.pose import SLEEP
 
 
 class Clock:
@@ -50,6 +17,67 @@ class Clock:
 
     def __call__(self) -> float:
         return self.now
+
+
+class RecordingRobot(Robot):
+    """The motors as calls: every target, and every motion or torque change in `events`, in order; the head is
+    `at` the last pose it was sent to (at rest to begin with). A motion named in `waits` waits for its event before
+    it is done; one named in `breaks` (or any, with `fail`) raises; with a `clock`, a motion takes its duration."""
+
+    def __init__(self, *, fail: bool = False, clock: Clock | None = None) -> None:
+        self.fail = fail
+        self.breaks: set[str] = set()
+        self.waits: dict[str, asyncio.Event] = {}
+        self.clock = clock
+        self.targets: list[Pose] = []
+        self.events: list[tuple[Any, ...]] = []
+        self.closed = False
+        self.at = REST
+
+    async def present(self) -> Pose:
+        await self._call("present")
+        return self.at
+
+    async def set_target(self, pose: Pose) -> None:
+        await self._call("set")
+        self.targets.append(pose)
+        self.at = pose
+
+    async def goto(self, pose: Pose, duration_s: float) -> None:
+        self.events.append(("goto", pose, duration_s))
+        await self._call("goto", duration_s)
+        self.at = pose
+
+    async def lie_down(self, duration_s: float) -> None:
+        self.events.append(("lie down", duration_s))
+        await self._call("lie down", duration_s)
+        self.at = SLEEP
+
+    async def torque(self, on: bool) -> None:
+        self.events.append(("torque", on))
+        await self._call("torque")
+
+    async def close(self) -> None:
+        self.closed = True
+
+    async def _call(self, name: str, duration_s: float = 0.0) -> None:
+        if self.fail or name in self.breaks:
+            raise ConnectionError("the daemon is gone")
+        if name in self.waits:
+            await self.waits[name].wait()
+        if self.clock is not None:
+            self.clock.now += duration_s
+
+
+class ToneSource(SilenceSource):
+    """A microphone that hears a steady tone, in real time: once woken, sound goes out."""
+
+    async def read(self) -> bytes:
+        frame = await super().read()
+        samples = len(frame) // 2
+        return struct.pack(
+            f"<{samples}h", *(int(3000 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(samples))
+        )
 
 
 def linked(clock: Clock, behavior: Behavior = Behavior.IDLE) -> Animator:

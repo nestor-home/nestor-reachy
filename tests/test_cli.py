@@ -1,9 +1,12 @@
 import asyncio
+import contextlib
+import fcntl
 import io
 import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -182,13 +185,10 @@ def test_its_word_and_threshold_are_set_on_its_command(monkeypatch: pytest.Monke
         cli.main(["run", "--core", "http://h:8471", "--room", "salon", "--wake-word", "hey_nestor"])
 
 
-async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(monkeypatch: pytest.MonkeyPatch) -> None:
     pressed: list[str] = []
-    awake = iter([False, True])  # the first line finds no audio link yet, the second wakes it
     monkeypatch.setattr(Satellite, "cancel", lambda self: pressed.append("cancel") or len(pressed) > 3)
-    monkeypatch.setattr(Satellite, "wake", lambda self: pressed.append("wake") or next(awake))
+    monkeypatch.setattr(Satellite, "wake", lambda self: pressed.append("wake") or True)
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n\n\n"))
 
     async def pressing(reachy: ReachySatellite) -> None:
@@ -196,7 +196,6 @@ async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(
 
     await serve_until(monkeypatch, ["--enter-to-talk", "--lang", "en"], pressing)
     assert pressed == ["cancel", "wake", "cancel", "wake", "cancel"], "asleep a line wakes it, awake it cuts it off"
-    assert "Not awake" in caplog.text, "a line that could not wake it says why"
 
 
 def body(monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot) -> list[bool]:
@@ -247,17 +246,77 @@ async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypa
     assert motors.events[-1] == ("torque", False) and ("lie down", SOFT_S) not in motors.events, "never moved again"
 
 
-def test_stop_cuts_the_motors_through_the_daemon_and_tells_every_driver(monkeypatch: pytest.MonkeyPatch) -> None:
-    told: list[list[str]] = []
+async def test_a_second_stop_signal_while_it_lies_down_cuts_the_motors_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    motors = RecordingRobot()
+    body(monkeypatch, motors)
+    monkeypatch.setattr(Satellite, "run", lambda self: asyncio.Event().wait())
+    serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
+    await asyncio.sleep(0.2)
+    motors.waits["lie down"] = asyncio.Event()
+    os.kill(os.getpid(), signal.SIGINT)  # Ctrl-C: the head starts lying down
+    await asyncio.sleep(0.1)
+    os.kill(os.getpid(), signal.SIGINT)  # Ctrl-C again
+    await asyncio.sleep(0.1)
+    assert motors.events[-1] == ("torque", False), "the motors off at once"
+    motors.waits["lie down"].set()
+    with pytest.raises(asyncio.CancelledError):
+        await serving
+    assert motors.events[-1] == ("torque", False) and motors.closed
+
+
+@pytest.fixture
+def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Where the running drivers are listed, for this test alone."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    return tmp_path / f"nestor-reachy-{os.getuid()}"
+
+
+async def test_stop_halts_the_drivers_of_its_daemon_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, drivers: Path
+) -> None:
+    async def cut(url: str) -> bool:
+        return url == "http://127.0.0.1:8000"
+
+    monkeypatch.setattr(cli, "stop", cut)
+    motors = RecordingRobot()
+    body(monkeypatch, motors)
+    monkeypatch.setattr(Satellite, "run", lambda self: asyncio.Event().wait())
+    serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
+    # Another program whose command line names the driver, driving another daemon by its listing: neither is told.
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "nestor-reachy run"])
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    try:
+        await asyncio.sleep(0.2)
+        (drivers / f"{gone.pid}.pid").write_text("http://127.0.0.1:8000")  # a driver killed without cleaning up
+        with (drivers / f"{bystander.pid}.pid").open("w") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            other.write("http://127.0.0.1:8001")
+            other.flush()
+            told, cut_off = await cli.emergency_stop("http://127.0.0.1:8000/")
+            await asyncio.sleep(0.1)
+            assert (told, cut_off) == (1, True)
+            assert motors.events[-1] == ("torque", False), "the running driver halted"
+            assert bystander.poll() is None, "the other program untouched"
+            assert not (drivers / f"{gone.pid}.pid").exists(), "the leftover listing cleared"
+    finally:
+        bystander.kill()
+        serving.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await serving
+    assert not (drivers / f"{os.getpid()}.pid").exists(), "a driver that ends is no longer listed"
+
+
+def test_stop_says_when_no_driver_or_no_daemon_was_reached(
+    monkeypatch: pytest.MonkeyPatch, drivers: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     answers = iter([True, False])
 
     async def stop(url: str) -> bool:
-        assert url == "http://127.0.0.1:8000"
         return next(answers)
 
     monkeypatch.setattr(cli, "stop", stop)
-    monkeypatch.setattr(subprocess, "run", lambda command, check: told.append(command))
     cli.main(["stop"])
+    assert "no driver" in capsys.readouterr().err
     with pytest.raises(SystemExit, match="no Reachy Mini daemon"):
         cli.main(["stop"])
-    assert told == [["pkill", "-QUIT", "-f", "nestor-reachy run"]] * 2, "drivers are told even when the daemon is not"

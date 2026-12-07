@@ -23,7 +23,7 @@ under 95 %. The `reachy` extra (the Reachy Mini SDK) and the `dev` group cannot 
 src/nestor_reachy/
 ├── pose.py       pure body language: pose(behavior, t, waking, expression, beat) → Pose, identify wiggle, limits
 ├── animator.py   the satellite's Body: latest intents and waking state, identify, 30 Hz loop, watchdog → rest
-├── robot.py      Robot port, SafeRobot (clamps every target), the Reachy Mini adapter, connect_twin
+├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P6), the Reachy Mini adapter, connect, stop
 ├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite + animator
 └── cli.py        nestor-reachy run (pairing, wake word, enter-to-talk, emergency stop, audio devices) | twin
 tests/            pose and safety units, conformance with the robot mocked, live/ against the twin

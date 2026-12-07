@@ -4,8 +4,8 @@ import asyncio
 
 from nestor_satellite import Behavior, Expression, Waking
 
-from nestor_reachy import REST, SLEEP, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
-from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, travel_s
+from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
+from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, SLEEP, travel_s
 from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S
 
 from .doubles import Clock, RecordingRobot, linked
@@ -98,12 +98,12 @@ async def test_an_emergency_stop_cuts_the_motors_at_once_and_for_good() -> None:
 
 async def test_an_emergency_stop_while_the_head_rises_leaves_the_motors_off() -> None:
     motors = RecordingRobot()
-    motors.moving = asyncio.Event()
+    motors.waits["goto"] = asyncio.Event()
     robot = SafeRobot(motors)
     rising = asyncio.create_task(robot.set_target(Pose(pitch=-5)))  # unpowered: the motors on, the head rises first
     await asyncio.sleep(0)
     robot.halt()
-    motors.moving.set()
+    motors.waits["goto"].set()
     await rising
     assert motors.events[-1] == ("torque", False) and not motors.targets
 
@@ -235,3 +235,75 @@ def test_asked_to_identify_while_waiting_to_pair_it_wiggles_its_antennas_head_at
     assert max(abs(p.antennas[1] - REST.antennas[1]) for p in poses) > 0.4
     clock.now += IDENTIFY_S
     assert animator.target() == REST, "then still again"
+
+
+async def test_a_halt_while_the_motors_turn_on_keeps_the_head_still_and_the_motors_off() -> None:
+    motors = RecordingRobot()
+    motors.waits["torque"] = asyncio.Event()
+    robot = SafeRobot(motors)
+    starting = asyncio.create_task(robot.start())
+    await asyncio.sleep(0)
+    robot.halt()  # the motors may come on after it, the thread being under way
+    motors.waits["torque"].set()
+    await starting
+    assert not [e for e in motors.events if e[0] == "goto"], "no rise after the halt"
+    assert motors.events[-1] == ("torque", False)
+
+
+async def test_stopped_while_lying_down_the_motors_still_go_off() -> None:
+    motors = RecordingRobot()
+    robot = SafeRobot(motors)
+    await robot.start()
+    motors.waits["lie down"] = asyncio.Event()
+    resting = asyncio.create_task(robot.rest())  # P5, as the animation loop does
+    await asyncio.sleep(0)
+    resting.cancel()  # the program stops meanwhile
+    closing = asyncio.create_task(robot.close())
+    await asyncio.sleep(0)
+    motors.waits["lie down"].set()
+    await closing
+    assert motors.events[-1] == ("torque", False) and motors.closed
+
+
+async def test_a_lie_down_that_fails_still_turns_the_motors_off() -> None:
+    motors = RecordingRobot()
+    robot = SafeRobot(motors)
+    await robot.start()
+    motors.breaks.add("lie down")
+    await robot.close()
+    assert motors.events[-1] == ("torque", False) and motors.closed
+
+
+async def test_the_head_rises_from_where_a_hand_left_it_no_faster_than_its_speeds() -> None:
+    motors = RecordingRobot()
+    motors.at = moved = Pose(roll=-30, pitch=30, yaw=60, z=-40, antennas=(-3.0, 3.0))  # by hand, motors off
+    await SafeRobot(motors).start()
+    [(_, pose, duration)] = [e for e in motors.events if e[0] == "goto"]
+    assert pose == REST and duration >= MIN_JERK_PEAK * travel_s(moved, REST) > SOFT_S
+
+
+async def test_a_robot_lost_on_the_way_lies_down_with_its_motors_off() -> None:
+    motors = RecordingRobot()
+    animator = Animator(SafeRobot(motors))
+    animator.connected(True)
+    motors.breaks.add("set")  # a passing error from the daemon
+    await animator.start()
+    await asyncio.sleep(0.1)
+    assert animator.lost and motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)]
+    await animator.close()
+
+
+async def test_asked_to_identify_while_lying_down_it_rises_then_wiggles() -> None:
+    clock = Clock()
+    motors = RecordingRobot(clock=clock)  # a motion takes its time
+    animator = Animator(SafeRobot(motors, clock=clock), sleep_after_s=1, clock=clock)
+    await animator.start()  # not paired yet: no link
+    while ("torque", False) not in motors.events:
+        clock.now += FRAME
+        await asyncio.sleep(0.01)
+    animator.identify()
+    for _ in range(int(IDENTIFY_S / FRAME)):
+        clock.now += FRAME
+        await asyncio.sleep(0.005)
+    await animator.close()
+    assert max(abs(p.antennas[1] - REST.antennas[1]) for p in motors.targets) > 0.2, "the wiggle, once up"
