@@ -9,6 +9,7 @@ import asyncio
 import itertools
 import math
 import time
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -20,8 +21,10 @@ from nestor_reachy.pose import EXPRESSION_S, REST_ANTENNAS
 pytestmark = pytest.mark.live
 
 
-async def twin() -> tuple[SafeRobot, Any]:
-    """The driver's robot, and a second client of the daemon that reads the simulated motors back."""
+@pytest.fixture
+async def twin() -> AsyncIterator[tuple[SafeRobot, Any]]:
+    """The driver's robot, and a second client of the daemon that reads the simulated motors back (closed after the
+    test, pass or fail: an open client keeps the test process alive)."""
     robot = await connect()
     if robot is None:
         pytest.skip("no simulated Reachy Mini daemon: run `nestor-reachy twin --headless`")
@@ -29,7 +32,10 @@ async def twin() -> tuple[SafeRobot, Any]:
 
     reader = await asyncio.to_thread(ReachyMini, connection_mode="localhost_only", spawn_daemon=False,
                                      media_backend="no_media", automatic_body_yaw=False, timeout=5)  # fmt: skip
-    return robot, reader
+    try:
+        yield robot, reader
+    finally:
+        await asyncio.to_thread(reader.__exit__, None, None, None)
 
 
 async def read(mini: Any) -> tuple[float, float, float]:
@@ -54,8 +60,8 @@ async def sample(mini: Any, duration_s: float, animator: Animator, *, beat_every
     return samples
 
 
-async def test_the_simulated_reachy_follows_the_intents() -> None:
-    robot, mini = await twin()
+async def test_the_simulated_reachy_follows_the_intents(twin: tuple[SafeRobot, Any]) -> None:
+    robot, mini = twin
     animator = Animator(robot)
     animator.connected(True)
     animator.waking(Waking.AWAKE)
@@ -78,8 +84,10 @@ async def test_the_simulated_reachy_follows_the_intents() -> None:
     assert max(s[3] for s in laughing) > REST_ANTENNAS[1] - REST_ANTENNAS[0] + 0.8, "the antennas ignore the laugh"
 
 
-async def test_the_twin_starts_softly_wakes_within_its_speed_limit_and_lies_down_when_closed() -> None:
-    robot, mini = await twin()
+async def test_the_twin_starts_softly_wakes_within_its_speed_limit_and_lies_down_when_closed(
+    twin: tuple[SafeRobot, Any],
+) -> None:
+    robot, mini = twin
     try:
         await robot.start()  # P2
         tilt, _, _ = await read(mini)
@@ -99,20 +107,29 @@ async def test_the_twin_starts_softly_wakes_within_its_speed_limit_and_lies_down
         assert up < 0.6, f"the head took {up:.2f} s to come up"
         assert max(speeds) < SPEEDS.angle_deg_s * 1.5, f"the head turned at {max(speeds):.0f}°/s"
 
-        await robot.rest()  # P3, as closing does before releasing the connection
+        lying, samples = asyncio.create_task(robot.rest()), []  # P3, as closing does before releasing the connection
+        while not lying.done():
+            samples.append((time.monotonic(), *await read(mini)))
+            await asyncio.sleep(1 / 30)
+        await lying
         tilt, height, antennas = await read(mini)
     finally:
         await robot.close()
     assert tilt > 20 and height < -20 and antennas > 5, "lying on the body, antennas folded"
+    # Over 5 frames, as a single reading lands late or early. A fall in a flat 2 s reads 45 to 50 mm/s here.
+    falls = [abs(b[2] - a[2]) / (b[0] - a[0]) for a, b in zip(samples, samples[5:], strict=False)]
+    assert max(falls) < SPEEDS.z_mm_s * 1.4, f"the head went down at {max(falls):.0f} mm/s"
 
 
-async def test_asleep_for_a_while_the_twin_lies_down_then_rises_when_woken_and_a_halt_freezes_it() -> None:
-    robot, mini = await twin()
+async def test_asleep_for_a_while_the_twin_lies_down_then_rises_when_woken_and_a_halt_freezes_it(
+    twin: tuple[SafeRobot, Any],
+) -> None:
+    robot, mini = twin
     animator = Animator(robot, sleep_after_s=1.0)  # P5, shortened
     animator.connected(True)
     await animator.start()
     try:
-        await sample(mini, 5.5, animator)  # soft start, a second asleep, lying down
+        await sample(mini, 7.5, animator)  # soft start, a second asleep, lying down
         tilt, height, _ = await read(mini)
         assert tilt > 20 and height < -20, "lying on the body"
 
