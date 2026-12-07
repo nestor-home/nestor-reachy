@@ -31,11 +31,16 @@ tests/            pose and safety units, conformance with the robot mocked, live
 
 ## Safety rules
 
-1. **Every target goes through `SafeRobot`**, which clamps it to `Limits`, whatever computed it.
+1. **Every target goes through `SafeRobot`**, which clamps it to `Limits` and moves it no faster than
+   `Speeds`, whatever computed it. `SafeRobot` holds the whole motor policy (P1 to P5, in
+   `robot.py`): bounded speed, soft start, soft stop, emergency stop, motors off after a while
+   asleep. The twin goes through the same code.
 2. **The watchdog is local.** The animation loop rests the robot when the link is down or the core
    has been silent for 2 s; it never waits for the network to decide.
-3. **Physical robots are refused** (`connect_twin` checks `simulation_enabled`) until a motor safety
-   policy (limits, emergency stop, supervision) is validated on hardware. Do not relax this.
+3. **A physical robot moves only with `--motors`** (`connect(motors=True)`); without it, the Reachy is
+   a voice satellite. The policy is validated on the MuJoCo twin (`pytest -m live`); its validation on
+   the physical robot (P7: limits, wake speed, watchdog, soft stop, emergency stop, motors off asleep,
+   a full night) is pending. Never drive the motors outside `SafeRobot`, nor without that consent.
 4. **Losing the robot never stops the satellite**: it keeps speaking and listening without a body.
 5. An intent never becomes a movement of a different kind (joy is never a displacement).
 6. **Identify moves the antennas only**, for `IDENTIFY_S`, clamped like any target: it is the one

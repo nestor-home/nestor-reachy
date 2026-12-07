@@ -5,9 +5,8 @@
 its head and antennas follow the conversation: asleep, woken, listening, thinking, speaking, nodding on
 each word, laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
 
-> **Status:** run on the MuJoCo twin only, never on a physical Reachy Mini yet. A physical robot's
-> motors are refused until its safety policy is validated on hardware: on the real robot, it is a
-> voice satellite without a body for now.
+> **Status:** validated on the MuJoCo twin only, never run on a physical Reachy Mini yet. A physical
+> robot's motors move only with `--motors`; without it, the robot is a voice satellite.
 
 ```bash
 pip install "nestor-reachy[reachy,audio]"
@@ -78,8 +77,30 @@ With `--managed`, a person can update the robot from the admin. It installs the 
 from PyPI into the environment it runs from, then starts again with the same command. Run it under a
 service manager all the same.
 
-Safety lives on the device: every target is clamped to the motion limits, and the robot returns to
-rest when the link to the core drops or nothing is heard from it for two seconds.
+## Motors
+
+Safety lives on the device, the same for the twin and the robot:
+
+- every target is clamped to the motion limits and moves no faster than 60°/s, 30 mm/s and 4 rad/s
+  for the antennas (waking, the head comes up in about 0.3 s);
+- started, the motors turn on and the head goes to rest in 2 s; stopped (Ctrl-C, SIGTERM, a crash),
+  it lies down on the body in 2 s, then the motors turn off;
+- the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
+- asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,
+  they turn on and the head rises, while the microphone already goes to Nestor.
+
+`nestor-reachy stop` (or SIGQUIT to the driver) is the emergency stop: the motors turn off at once,
+without a motion, until the driver starts again. It asks the daemon, so it works even when the driver
+hangs, then tells every running driver. The daemon's dashboard (port 8000) and the power button stay
+independent ways to stop the robot.
+
+```bash
+nestor-reachy run --room salon --motors --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+nestor-reachy stop
+```
+
+Not yet checked on the robot (only on the twin, which has no torque to turn off): the speed limits
+against the real head, the motors actually going limp, a full night asleep.
 
 ## Development
 

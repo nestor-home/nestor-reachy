@@ -2,6 +2,7 @@ import asyncio
 import io
 import os
 import signal
+import subprocess
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -20,7 +21,7 @@ from nestor_satellite import (
 )
 from nestor_satellite.detectors import MicroWakeWord
 
-from nestor_reachy import ReachySatellite, cli
+from nestor_reachy import ReachySatellite, SafeRobot, cli
 
 from .doubles import RecordingRobot
 
@@ -34,15 +35,15 @@ def no_pairing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_run_connects_the_twin_and_runs_the_satellite_in_its_room(monkeypatch: pytest.MonkeyPatch) -> None:
     ran: list[ReachySatellite] = []
 
-    async def twin(url: str) -> RecordingRobot:
-        assert url == "http://127.0.0.1:8000"
-        return RecordingRobot()
+    async def twin(url: str, *, motors: bool) -> SafeRobot:
+        assert (url, motors) == ("http://127.0.0.1:8000", False)
+        return SafeRobot(RecordingRobot())
 
     async def run(self: ReachySatellite) -> None:
         ran.append(self)
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
-    monkeypatch.setattr(cli, "connect_twin", twin)
+    monkeypatch.setattr(cli, "connect", twin)
     monkeypatch.setattr(ReachySatellite, "run", run)
     await cli.serve(cli.parse(["run", "--core", "http://nestor.local:8471", "--room", "bureau"]))
 
@@ -58,14 +59,14 @@ async def test_run_connects_the_twin_and_runs_the_satellite_in_its_room(monkeypa
 async def test_a_managed_robot_can_be_updated_from_nestor(monkeypatch: pytest.MonkeyPatch, managed: bool) -> None:
     ran: list[ReachySatellite] = []
 
-    async def twin(url: str) -> RecordingRobot:
-        return RecordingRobot()
+    async def twin(url: str, *, motors: bool) -> SafeRobot:
+        return SafeRobot(RecordingRobot())
 
     async def run(self: ReachySatellite) -> None:
         ran.append(self)
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
-    monkeypatch.setattr(cli, "connect_twin", twin)
+    monkeypatch.setattr(cli, "connect", twin)
     monkeypatch.setattr(ReachySatellite, "run", run)
     flags = ["--managed"] if managed else []
     await cli.serve(cli.parse(["run", "--core", "http://nestor.local:8471", "--room", "bureau", *flags]))
@@ -77,14 +78,14 @@ async def test_a_managed_robot_can_be_updated_from_nestor(monkeypatch: pytest.Mo
 async def test_a_pairing_uri_is_all_a_headless_robot_needs(monkeypatch: pytest.MonkeyPatch) -> None:
     ran: list[ReachySatellite] = []
 
-    async def no_twin(url: str) -> None:
+    async def no_twin(url: str, *, motors: bool) -> None:
         return None
 
     async def run(self: ReachySatellite) -> None:
         ran.append(self)
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
-    monkeypatch.setattr(cli, "connect_twin", no_twin)
+    monkeypatch.setattr(cli, "connect", no_twin)
     monkeypatch.setattr(ReachySatellite, "run", run)
     uri = "nestor+https://nestor.example.org/?code=K7QF2M9X"
     await cli.serve(cli.parse(["run", "--room", "salon", "--pairing-uri", uri, "--lang", "fr"]))
@@ -98,10 +99,10 @@ async def test_a_pairing_uri_is_all_a_headless_robot_needs(monkeypatch: pytest.M
 def test_a_robot_that_cannot_be_configured_or_paired_exits_with_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
 
-    async def no_twin(url: str) -> None:
+    async def no_twin(url: str, *, motors: bool) -> None:
         return None
 
-    monkeypatch.setattr(cli, "connect_twin", no_twin)
+    monkeypatch.setattr(cli, "connect", no_twin)
     with pytest.raises(SystemExit, match="NESTOR_PAIRING_URI"):
         cli.main(["run", "--room", "salon", "--pairing-code", "K7QF2M9X", "--lang", "en"])
 
@@ -139,7 +140,7 @@ async def serve_until(monkeypatch: pytest.MonkeyPatch, argv: list[str], during: 
     """Run `serve` with `argv`, the satellite's own run replaced by `during(reachy)`."""
     ran: list[ReachySatellite] = []
 
-    async def no_twin(url: str) -> None:
+    async def no_twin(url: str, *, motors: bool) -> None:
         return None
 
     async def run(self: ReachySatellite) -> None:
@@ -147,7 +148,7 @@ async def serve_until(monkeypatch: pytest.MonkeyPatch, argv: list[str], during: 
         await during(self)
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
-    monkeypatch.setattr(cli, "connect_twin", no_twin)
+    monkeypatch.setattr(cli, "connect", no_twin)
     monkeypatch.setattr(ReachySatellite, "run", run)
     await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon", *argv]))
     return ran[0]
@@ -211,3 +212,67 @@ async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(
     await serve_until(monkeypatch, ["--enter-to-talk", "--lang", "en"], pressing)
     assert pressed == ["cancel", "wake", "cancel", "wake", "cancel"], "asleep a line wakes it, awake it cuts it off"
     assert "Not awake" in caplog.text, "a line that could not wake it says why"
+
+
+def body(monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot) -> list[bool]:
+    """`connect` gives a body made of `robot`; the consents it was given, in order."""
+    consents: list[bool] = []
+
+    async def connect(url: str, *, motors: bool) -> SafeRobot:
+        consents.append(motors)
+        return SafeRobot(robot)
+
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
+    monkeypatch.setattr(cli, "connect", connect)
+    return consents
+
+
+async def test_the_motors_of_a_physical_robot_move_only_with_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    consents = body(monkeypatch, RecordingRobot())
+    monkeypatch.setattr(ReachySatellite, "run", nothing)
+    await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"]))
+    await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon", "--motors"]))
+    assert consents == [False, True]
+
+
+async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypatch: pytest.MonkeyPatch) -> None:
+    motors = RecordingRobot()
+    body(monkeypatch, motors)
+    monkeypatch.setattr(Satellite, "run", lambda self: asyncio.Event().wait())
+    serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
+    await asyncio.sleep(0.2)
+    os.kill(os.getpid(), signal.SIGTERM)
+    with pytest.raises(asyncio.CancelledError):
+        await serving
+    assert motors.events[-2:] == [("lie down", 2.0), ("torque", False)] and motors.closed, "a soft stop"
+
+    motors = RecordingRobot()
+    body(monkeypatch, motors)
+    serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
+    await asyncio.sleep(0.2)
+    os.kill(os.getpid(), signal.SIGQUIT)
+    await asyncio.sleep(0.1)
+    sent = len(motors.targets)
+    assert motors.events[-1] == ("torque", False)
+    await asyncio.sleep(0.1)
+    assert len(motors.targets) == sent, "no motion after the emergency stop"
+    serving.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await serving
+    assert motors.events[-1] == ("torque", False) and ("lie down", 2.0) not in motors.events, "never moved again"
+
+
+def test_stop_cuts_the_motors_through_the_daemon_and_tells_every_driver(monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[list[str]] = []
+    answers = iter([True, False])
+
+    async def stop(url: str) -> bool:
+        assert url == "http://127.0.0.1:8000"
+        return next(answers)
+
+    monkeypatch.setattr(cli, "stop", stop)
+    monkeypatch.setattr(subprocess, "run", lambda command, check: told.append(command))
+    cli.main(["stop"])
+    with pytest.raises(SystemExit, match="no Reachy Mini daemon"):
+        cli.main(["stop"])
+    assert told == [["pkill", "-QUIT", "-f", "nestor-reachy run"]] * 2, "drivers are told even when the daemon is not"

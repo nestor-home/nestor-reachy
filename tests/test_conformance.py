@@ -15,8 +15,9 @@ from nestor_satellite import (
     SilenceSource,
 )
 
-from nestor_reachy import REST, ReachySatellite
+from nestor_reachy import REST, ReachySatellite, SafeRobot
 from nestor_reachy.pose import REST_ANTENNAS
+from nestor_reachy.robot import SOFT_S
 
 from .doubles import RecordingRobot
 
@@ -32,7 +33,8 @@ class Driver:
         self.reachy: ReachySatellite | None = None
 
     async def __call__(self, launch: Launch) -> None:
-        self.reachy = ReachySatellite(launch.url, "salon", robot=self.robot, tokens=launch.state / "token.json",
+        robot = SafeRobot(self.robot) if self.robot is not None else None
+        self.reachy = ReachySatellite(launch.url, "salon", robot=robot, tokens=launch.state / "token.json",
                                       source=SilenceSource(), sink=self.sink, enrollment=launch.pairing_uri,
                                       environ={}, poll_s=0.1)  # fmt: skip
         await self.reachy.run()
@@ -56,7 +58,8 @@ async def test_the_reachy_driver_conforms_and_its_head_follows_the_intents() -> 
     assert max(p.antennas[1] - p.antennas[0] for p in robot.targets) > 1.0, "the expression moved the antennas"
     at_rest = [p for p in robot.targets if (p.roll, p.pitch, p.yaw, p.z) == (0, 0, 0, 0)]
     assert any(abs(p.antennas[1] - REST_ANTENNAS[1]) > 0.4 for p in at_rest), "it wiggled while waiting to pair"
-    assert robot.targets[-1] == REST and robot.closed, "stopped at rest"
+    assert robot.events[:2] == [("torque", True), ("goto", REST, SOFT_S)], "a soft start"
+    assert robot.events[-2:] == [("lie down", SOFT_S), ("torque", False)] and robot.closed, "a soft stop"
 
 
 async def test_without_a_robot_it_is_still_a_conforming_voice_satellite() -> None:
@@ -68,3 +71,4 @@ async def test_without_a_robot_it_is_still_a_conforming_voice_satellite() -> Non
     assert {AUDIO_CAPTURE, AUDIO_PLAYBACK} <= manifest.names, "its microphone and speaker declare the audio"
     assert not {EXPRESSION, HEAD_MOTION, IDENTIFY, TEXT_DISPLAY, TEXT_INPUT} & manifest.names, "no body, no screen"
     assert manifest.pairing_methods == (PairingMethod.SPEECH, PairingMethod.PROVISIONING), "it says its code"
+    driver.reachy.halt()  # an emergency stop has no motors to cut: the voice satellite goes on

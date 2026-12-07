@@ -3,7 +3,8 @@
     nestor-reachy twin --headless            # the simulated robot (MuJoCo), needs the `reachy` extra
     nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
     nestor-reachy run --core http://nestor.local:8471 --room salon   # once paired, or to pair by its device code
-    nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+    nestor-reachy run --room salon --motors --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+    nestor-reachy stop                       # emergency stop: the motors off at once
 
 Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or
 `NESTOR_PAIRING_URI`), or type in Nestor the code it says on its speaker (and logs). Its microphone goes to
@@ -11,7 +12,12 @@ Nestor only once woken: by its word ("hey jarvis" unless `--wake-word` says othe
 by Enter with `--enter-to-talk` (an empty line wakes it, another cuts it off). `--muted` starts it muted;
 SIGUSR1 mutes it, SIGUSR2 unmutes it. The voice goes through the machine's default microphone and speaker
 (`audio` extra), or the PortAudio devices named by `--input-device` and `--output-device` (the robot's own:
-"Reachy Mini Audio"). With `--managed`, a person can update it from Nestor: it installs the newer version from
+"Reachy Mini Audio").
+
+The twin always moves; a physical robot's motors move only with `--motors`, under the safety policy of
+`nestor_reachy.robot` (bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep).
+`nestor-reachy stop`, or SIGQUIT to the running driver, turns the motors off at once, until it starts again. With
+`--managed`, a person can update it from Nestor: it installs the newer version from
 PyPI into the environment it runs from, then starts again with the same command (run it under a service manager all
 the same).
 """
@@ -23,16 +29,16 @@ import logging
 import os
 import shutil
 import signal
+import subprocess
 import sys
-import threading
 from collections.abc import Sequence
+from typing import cast
 
 from nestor_satellite import InvalidEnrollment, PairingFailed
+from nestor_satellite.cli import follow_stdin
 
 from nestor_reachy.driver import DISTRIBUTION, ReachySatellite
-from nestor_reachy.robot import DAEMON, connect_twin
-
-logger = logging.getLogger(__name__)
+from nestor_reachy.robot import DAEMON, connect, stop
 
 
 def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -48,7 +54,13 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument("--lang", help="the language of what it says, en or fr (default: the environment's)")
     run.add_argument("--room", required=True, help="the room the robot is in (a slug: salon, cuisine…)")
     run.add_argument("--id", help="this robot's id (default: reachy-<room>)")
-    run.add_argument("--daemon", default=DAEMON, help="the Reachy Mini daemon (simulated only, for now)")
+    run.add_argument("--daemon", default=DAEMON, help=f"the Reachy Mini daemon (default: {DAEMON})")
+    run.add_argument(
+        "--motors", action="store_true", help="move a physical robot's motors (the simulated twin always moves)"
+    )
+    run.add_argument(
+        "--sleep-after", type=float, default=5.0, help="minutes asleep before the motors go off (default: 5)"
+    )
     run.add_argument("--token-file", help="where the token is kept (default: ~/.config/nestor-reachy/<id>.json)")
     run.add_argument(
         "--wake-word",
@@ -67,6 +79,8 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--managed", action="store_true", help="a person can update it from Nestor (from PyPI, into this environment)"
     )
     run.add_argument("-v", "--verbose", action="store_true")
+    halt = commands.add_parser("stop", help="emergency stop: the robot's motors off at once, no motion")
+    halt.add_argument("--daemon", default=DAEMON, help=f"the Reachy Mini daemon (default: {DAEMON})")
     twin = commands.add_parser("twin", help="start the simulated Reachy Mini (MuJoCo daemon)")
     twin.add_argument("--headless", action="store_true", help="no window")
     return parser.parse_args(argv)
@@ -79,7 +93,7 @@ async def serve(args: argparse.Namespace) -> None:
 
     wake_word = MicroWakeWord(args.wake_word, threshold=args.wake_threshold)  # a wrong word fails before connecting
 
-    robot = await connect_twin(args.daemon)
+    robot = await connect(args.daemon, motors=args.motors)
     device_id = args.id or f"reachy-{args.room}"
     satellite = ReachySatellite(
         args.core,
@@ -94,38 +108,36 @@ async def serve(args: argparse.Namespace) -> None:
         enrollment=args.pairing_uri or args.pairing_code,
         locale=args.lang,
         updater=PypiUpdater(f"{DISTRIBUTION}[audio]", module="nestor_reachy") if args.managed else None,
+        sleep_after_s=args.sleep_after * 60,
     )
     if args.muted:
         satellite.satellite.mute()
     loop = asyncio.get_running_loop()
-    loop.add_signal_handler(signal.SIGUSR1, satellite.satellite.mute)
-    loop.add_signal_handler(signal.SIGUSR2, satellite.satellite.unmute)
-    talking = asyncio.create_task(_talk(satellite)) if args.enter_to_talk else None
+    running = cast(asyncio.Task[None], asyncio.current_task())
+    handlers = {
+        signal.SIGUSR1: satellite.satellite.mute,
+        signal.SIGUSR2: satellite.satellite.unmute,
+        signal.SIGQUIT: satellite.halt,  # P4: the motors off at once
+        signal.SIGTERM: running.cancel,  # P3: a soft stop on the way out
+    }
+    for number, handler in handlers.items():
+        loop.add_signal_handler(number, handler)
+    talking = asyncio.create_task(follow_stdin(satellite.satellite, talking=True)) if args.enter_to_talk else None
     try:
         await satellite.run()
     finally:
         if talking is not None:
             talking.cancel()
-        loop.remove_signal_handler(signal.SIGUSR1)
-        loop.remove_signal_handler(signal.SIGUSR2)
+        for number in handlers:
+            loop.remove_signal_handler(number)
 
 
-async def _talk(reachy: ReachySatellite) -> None:
-    """Each line of stdin wakes the robot, or cuts it off when awake; read in a daemon thread, which a blocked read
-    never holds."""
-    loop = asyncio.get_running_loop()
-    lines: asyncio.Queue[str | None] = asyncio.Queue()
-
-    def read() -> None:
-        for line in sys.stdin:
-            loop.call_soon_threadsafe(lines.put_nowait, line)
-        loop.call_soon_threadsafe(lines.put_nowait, None)
-
-    threading.Thread(target=read, name="stdin", daemon=True).start()
-    satellite = reachy.satellite
-    while await lines.get() is not None:
-        if not (satellite.cancel() or satellite.wake()):
-            logger.warning("%s", satellite.messages("wake-refused"))
+async def emergency_stop(daemon: str) -> bool:
+    """P4 from another terminal: every running driver is told (SIGQUIT), so that none turns the motors on again, then
+    the daemon turns them off, even under a driver that hangs. Whether the daemon did."""
+    with contextlib.suppress(FileNotFoundError):  # no pkill: the daemon turns the motors off all the same
+        subprocess.run(["pkill", "-QUIT", "-f", "nestor-reachy run"], check=False)
+    return await stop(daemon)
 
 
 def _device(value: str | None) -> int | str | None:
@@ -151,8 +163,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.command == "twin":
         twin(args.headless)
         return
+    if args.command == "stop":
+        if not asyncio.run(emergency_stop(args.daemon)):
+            sys.exit(f"nestor-reachy: no Reachy Mini daemon at {args.daemon} turned the motors off")
+        return
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
-    with contextlib.suppress(KeyboardInterrupt):
+    with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
         try:
             asyncio.run(serve(args))
         except (InvalidEnrollment, ValueError) as error:  # ValueError: also an unknown wake word

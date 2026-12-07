@@ -5,6 +5,10 @@ link to the core is down, or when nothing has been heard from it (intent or audi
 `watchdog_s`: a frozen core cannot leave the head mid-gesture. It shows where the microphone stands: asleep, woken
 (at once, while the microphone already goes to the core: the motion never delays it), or muted. Asked to identify
 itself, it wiggles its antennas for a moment, even at rest (while it waits to be paired, the link is not up yet).
+
+The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
+closed (P3), an emergency stop on `halt` (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
+motors off (P5); whatever comes next turns them on again and raises the head.
 """
 
 import asyncio
@@ -15,16 +19,25 @@ from collections.abc import Callable
 
 from nestor_satellite import Behavior, Body, Expression, Waking
 
-from nestor_reachy.pose import RATE_HZ, REST, Pose, identify, pose
-from nestor_reachy.robot import Robot
+from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, REST, Pose, identify, pose
+from nestor_reachy.robot import SafeRobot
 
 logger = logging.getLogger(__name__)
 
 
 class Animator(Body):
-    def __init__(self, robot: Robot, *, watchdog_s: float = 2.0, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        robot: SafeRobot,
+        *,
+        watchdog_s: float = 2.0,
+        sleep_after_s: float = 300.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._robot = robot
         self._watchdog_s = watchdog_s
+        self._sleep_after_s = sleep_after_s
+        self._dormant_since: float | None = None
         self._clock = clock
         self._behavior = Behavior.IDLE
         self._waking = Waking.ASLEEP
@@ -36,6 +49,7 @@ class Animator(Body):
         self._identify_at: float | None = None
         self._linked = False
         self._loop: asyncio.Task[None] | None = None
+        self._halting: asyncio.Future[None] | None = None
         self.lost = False
 
     # Intents, from the network loop: they only update the state.
@@ -60,6 +74,10 @@ class Animator(Body):
 
     def heartbeat(self) -> None:
         self._heard_at = self._clock()
+
+    def halt(self) -> None:
+        """P4: the motors off at once, for as long as the program runs."""
+        self._halting = asyncio.ensure_future(self._robot.halt())
 
     def connected(self, up: bool) -> None:
         self._linked = up
@@ -91,25 +109,40 @@ class Animator(Body):
             )
         return current if self._identify_at is None else identify(current, now - self._identify_at)
 
+    def dormant(self) -> bool:
+        """Asleep (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
+        now = self._clock()
+        identifying = self._identify_at is not None and now - self._identify_at < IDENTIFY_S
+        idle = self.resting or (self._waking is Waking.ASLEEP and self._behavior is Behavior.IDLE)
+        if not idle or identifying:
+            self._dormant_since = None
+            return False
+        if self._dormant_since is None:
+            self._dormant_since = now
+        return now - self._dormant_since >= self._sleep_after_s
+
     async def start(self) -> None:
         self._loop = asyncio.create_task(self._animate(), name="reachy animation")
 
     async def close(self) -> None:
+        """P3: the loop stopped, the head lies down and the motors go off (a lost robot is released all the same)."""
         if self._loop is not None:
             self._loop.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._loop
-        if not self.lost:
-            with contextlib.suppress(Exception):
-                await self._robot.set_target(REST)
+        if self._halting is not None:
+            await asyncio.gather(self._halting, return_exceptions=True)
         await self._robot.close()
 
     async def _animate(self) -> None:
-        while True:
-            try:
-                await self._robot.set_target(self.target())
-            except Exception as error:  # the body is optional: lose it, not the conversation
-                logger.warning("Reachy Mini lost (%s): the satellite goes on without a body", error)
-                self.lost = True
-                return
-            await asyncio.sleep(1 / RATE_HZ)
+        try:
+            await self._robot.start()
+            while True:
+                if self.dormant():
+                    await self._robot.rest()
+                else:
+                    await self._robot.set_target(self.target())
+                await asyncio.sleep(1 / RATE_HZ)
+        except Exception as error:  # the body is optional: lose it, not the conversation
+            logger.warning("Reachy Mini lost (%s): the satellite goes on without a body", error)
+            self.lost = True

@@ -56,6 +56,54 @@ class Pose:
 
 
 REST = Pose()
+# The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`): the head laid on the body, 21 mm back,
+# antennas folded down. Outside `LIMITS` on purpose: only the SDK's own `goto` reaches it, never a target.
+SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
+
+
+@dataclass(frozen=True, slots=True)
+class Speeds:
+    """The fastest a target may move, per axis (P1). The SDK's own quickest gesture turns the head 20° in 0.2 s
+    (100°/s on average): these stay under it. Waking, the head comes up in about 0.3 s."""
+
+    angle_deg_s: float = 60.0  # roll, pitch, yaw
+    z_mm_s: float = 30.0
+    antenna_rad_s: float = 4.0
+
+
+SPEEDS = Speeds()
+
+
+def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> Pose:
+    """The pose `dt` seconds on from `current`, moving to `target` in a straight line, no axis faster than `speeds`."""
+
+    def step(now: float, wanted: float, speed: float) -> float:
+        reach = max(dt, 0.0) * speed
+        return wanted if abs(wanted - now) <= reach else now + math.copysign(reach, wanted - now)
+
+    angle, z, antenna = speeds.angle_deg_s, speeds.z_mm_s, speeds.antenna_rad_s
+    return Pose(
+        step(current.roll, target.roll, angle),
+        step(current.pitch, target.pitch, angle),
+        step(current.yaw, target.yaw, angle),
+        step(current.z, target.z, z),
+        (
+            step(current.antennas[0], target.antennas[0], antenna),
+            step(current.antennas[1], target.antennas[1], antenna),
+        ),
+    )
+
+
+def travel_s(start: Pose, end: Pose, speeds: Speeds = SPEEDS) -> float:
+    """How long going from `start` to `end` takes when no axis moves faster than `speeds`."""
+    return max(
+        abs(end.roll - start.roll) / speeds.angle_deg_s,
+        abs(end.pitch - start.pitch) / speeds.angle_deg_s,
+        abs(end.yaw - start.yaw) / speeds.angle_deg_s,
+        abs(end.z - start.z) / speeds.z_mm_s,
+        abs(end.antennas[0] - start.antennas[0]) / speeds.antenna_rad_s,
+        abs(end.antennas[1] - start.antennas[1]) / speeds.antenna_rad_s,
+    )
 
 
 def pose(

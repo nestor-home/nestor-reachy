@@ -4,13 +4,13 @@ from pathlib import Path
 
 from nestor_satellite import Behavior, SilenceSource, Waking
 
-from nestor_reachy import Animator, ReachySatellite, pose
+from nestor_reachy import Animator, ReachySatellite, SafeRobot, pose
 
 from .doubles import Clock, RecordingRobot
 
 
 def linked(clock: Clock) -> Animator:
-    animator = Animator(RecordingRobot(), clock=clock)
+    animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
     animator.connected(True)
     return animator
 
@@ -41,7 +41,8 @@ def test_put_to_sleep_it_stops_listening_but_a_voice_goes_on_speaking() -> None:
 
 
 def test_muting_the_satellite_shows_on_the_robot(tmp_path: Path) -> None:
-    reachy = ReachySatellite("http://nestor.local:8471", "salon", robot=RecordingRobot(), tokens=tmp_path / "t.json",
+    robot = SafeRobot(RecordingRobot())
+    reachy = ReachySatellite("http://nestor.local:8471", "salon", robot=robot, tokens=tmp_path / "t.json",
                              source=SilenceSource(), environ={})  # fmt: skip
     assert reachy.animator is not None
     reachy.animator.connected(True)

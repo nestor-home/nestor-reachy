@@ -1,32 +1,163 @@
-"""On-device safety: limits on every target, the watchdog, and a lost robot."""
+"""On-device safety: the motor policy (P1 to P5), the watchdog, and a lost robot."""
 
 import asyncio
 
-from nestor_satellite import Behavior, Expression
+from nestor_satellite import Behavior, Expression, Waking
 
-from nestor_reachy import REST, Animator, Limits, Pose, SafeRobot
-from nestor_reachy.pose import IDENTIFY_S
+from nestor_reachy import REST, SLEEP, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
+from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, travel_s
+from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S
 
 from .doubles import Clock, RecordingRobot
+
+FRAME = 1 / RATE_HZ
+FAST = Speeds(1e9, 1e9, 1e9)
 
 
 async def test_every_target_is_clamped_whatever_computed_it() -> None:
     motors = RecordingRobot()
-    robot = SafeRobot(motors, Limits(angle_deg=5, z_mm=2, antenna_rad=0.3))
+    robot = SafeRobot(motors, Limits(angle_deg=5, z_mm=2, antenna_rad=0.3), FAST)
+    await robot.start()
     await robot.set_target(Pose(roll=40, z=-9, antennas=(1.0, -1.0)))
+    assert motors.targets == [Pose(roll=5, z=-2, antennas=(0.3, -0.3))]
+
+
+async def test_no_axis_moves_faster_than_its_speed_limit() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    robot = SafeRobot(motors, clock=clock)
+    await robot.start()
+    for _ in range(60):
+        clock.now += FRAME
+        await robot.set_target(Pose(roll=-20, pitch=20, yaw=20, z=10, antennas=(-1.0, 1.0)))
+    for before, after in zip([REST, *motors.targets], motors.targets, strict=False):
+        assert travel_s(before, after) <= FRAME + 1e-9
+    assert motors.targets[-1] == Pose(roll=-20, pitch=20, yaw=20, z=10, antennas=(-1.0, 1.0)), "it gets there"
+
+
+async def test_waking_raises_the_head_in_about_a_third_of_a_second() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    robot = SafeRobot(motors, clock=clock)
+    await robot.start()
+    asleep, awake = (pose(Behavior.IDLE, 0.0, waking=w) for w in (Waking.ASLEEP, Waking.AWAKE))
+    for _ in range(30):
+        clock.now += FRAME
+        await robot.set_target(asleep)
+    frames = 0
+    while motors.targets[-1] != awake:
+        clock.now += FRAME
+        frames += 1
+        await robot.set_target(awake)
+    assert 0.2 <= frames * FRAME <= 0.4
+
+
+async def test_a_late_frame_does_not_make_the_head_jump() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    robot = SafeRobot(motors, clock=clock)
+    await robot.start()
+    clock.now += 5.0
+    await robot.set_target(Pose(pitch=20))
+    assert motors.targets[-1].pitch <= 0.1 * SPEEDS.angle_deg_s + 1e-9
+
+
+async def test_it_starts_softly_before_any_gesture() -> None:
+    motors = RecordingRobot()
+    animator = Animator(SafeRobot(motors))
+    animator.connected(True)
+    animator.behavior(Behavior.SPEAKING)
+    await animator.start()
+    await asyncio.sleep(0.1)
+    await animator.close()
+    assert motors.events[:2] == [("torque", True), ("goto", REST, SOFT_S)], "motors on, then to rest in 2 s"
+    assert motors.targets, "then the gestures"
+
+
+async def test_closing_lays_the_head_down_then_turns_the_motors_off() -> None:
+    motors = RecordingRobot()
+    animator = Animator(SafeRobot(motors))
+    animator.connected(True)
+    await animator.start()
+    await asyncio.sleep(0.1)
+    sent = len(motors.targets)
+    await animator.close()
+    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)] and motors.closed
+    assert len(motors.targets) == sent, "no target after the soft stop"
+
+
+async def test_an_emergency_stop_cuts_the_motors_at_once_and_for_good() -> None:
+    motors = RecordingRobot()
+    robot = SafeRobot(motors)
+    await robot.start()
+    await robot.halt()
+    assert motors.events[-1] == ("torque", False)
+    events, targets = len(motors.events), len(motors.targets)
+    await robot.set_target(Pose(pitch=10))
+    await robot.start()
     await robot.close()
-    assert motors.targets == [Pose(roll=5, z=-2, antennas=(0.3, -0.3))] and motors.closed
+    assert len(motors.events) == events and len(motors.targets) == targets, "no motion, motors never on again"
+    assert motors.closed
+
+
+async def test_an_emergency_stop_while_the_head_rises_leaves_the_motors_off() -> None:
+    motors = RecordingRobot()
+    motors.moving = asyncio.Event()
+    robot = SafeRobot(motors)
+    rising = asyncio.create_task(robot.set_target(Pose(pitch=-5)))  # unpowered: the motors on, the head rises first
+    await asyncio.sleep(0)
+    await robot.halt()
+    motors.moving.set()
+    await rising
+    assert motors.events[-1] == ("torque", False) and not motors.targets
+
+
+async def test_asleep_for_a_while_it_lies_down_unpowered_and_rises_when_woken() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    animator = Animator(SafeRobot(motors, clock=clock), sleep_after_s=300, clock=clock)
+    animator.connected(True)
+    await animator.start()
+    for _ in range(3):
+        clock.now += 150
+        animator.heartbeat()
+        await asyncio.sleep(0.1)
+    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)]
+    sent = len(motors.targets)
+    await asyncio.sleep(0.1)
+    assert len(motors.targets) == sent, "lying down, nothing is sent"
+
+    animator.waking(Waking.AWAKE)
+    await asyncio.sleep(0.1)
+    await animator.close()
+    rise = MIN_JERK_PEAK * travel_s(SLEEP, REST)
+    assert ("torque", True) in motors.events[-5:] and ("goto", REST, rise) in motors.events[-5:]
+    assert len(motors.targets) > sent, "then the gestures, from rest"
+
+
+def test_identifying_or_speaking_keeps_a_sleeping_robot_up() -> None:
+    clock = Clock()
+    animator = Animator(SafeRobot(RecordingRobot()), sleep_after_s=10, clock=clock)
+    animator.connected(True)
+    assert not animator.dormant()
+    clock.now += 11
+    animator.heartbeat()
+    animator.identify()
+    assert not animator.dormant(), "it wiggles first"
+    clock.now += IDENTIFY_S
+    animator.behavior(Behavior.SPEAKING)
+    assert not animator.dormant(), "Nestor speaks to it"
+    animator.behavior(Behavior.IDLE)
+    assert not animator.dormant(), "the time asleep counts again from now"
+    clock.now += 10
+    assert animator.dormant()
 
 
 def linked(clock: Clock) -> Animator:
-    animator = Animator(RecordingRobot(), clock=clock)
+    animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
     animator.connected(True)
     animator.behavior(Behavior.SPEAKING)
     return animator
 
 
 def test_without_a_link_the_robot_stays_at_rest() -> None:
-    animator = Animator(RecordingRobot(), clock=Clock())
+    animator = Animator(SafeRobot(RecordingRobot()), clock=Clock())
     animator.behavior(Behavior.SPEAKING)
     assert animator.resting and animator.target() == REST
 
@@ -41,13 +172,7 @@ def test_a_silent_core_puts_the_robot_back_to_rest_after_two_seconds() -> None:
     assert animator.target() == REST
     clock.now += 1.0
     animator.heartbeat()
-    assert animator.target() == pose_now(clock), "back to the idle breathing, the gesture forgotten"
-
-
-def pose_now(clock: Clock) -> Pose:
-    from nestor_reachy import pose
-
-    return pose(Behavior.IDLE, clock.now)
+    assert animator.target() == pose(Behavior.IDLE, clock.now), "back to sleeping, the gesture forgotten"
 
 
 def test_a_dropped_link_rests_the_robot_at_once() -> None:
@@ -67,14 +192,12 @@ def test_heartbeats_keep_the_gesture_going() -> None:
     animator.beat()
     clock.now += 0.1
     animator.heartbeat()
-    from nestor_reachy import pose
-
     assert animator.target().pitch > pose(Behavior.SPEAKING, clock.now).pitch + 3, "nodding, five seconds on"
 
 
-async def test_the_robot_is_animated_at_30_hz_and_rests_on_close() -> None:
+async def test_the_robot_is_animated_at_30_hz() -> None:
     robot = RecordingRobot()
-    animator = Animator(robot)
+    animator = Animator(SafeRobot(robot))
     animator.connected(True)
     animator.behavior(Behavior.SPEAKING)
     await animator.start()
@@ -85,12 +208,11 @@ async def test_the_robot_is_animated_at_30_hz_and_rests_on_close() -> None:
 
     assert len(robot.targets) > 15, "no stream of poses at about 30 Hz"
     assert max(p.antennas[1] - p.antennas[0] for p in robot.targets) > 1.0, "the laugh did not move the antennas"
-    assert robot.targets[-1] == REST and robot.closed
 
 
 async def test_losing_the_robot_does_not_break_anything() -> None:
     robot = RecordingRobot(fail=True)
-    animator = Animator(robot)
+    animator = Animator(SafeRobot(robot))
     await animator.start()
     await asyncio.sleep(0.05)
     animator.behavior(Behavior.SPEAKING)
@@ -99,15 +221,15 @@ async def test_losing_the_robot_does_not_break_anything() -> None:
     assert animator.lost and robot.closed and not robot.targets
 
 
-async def test_an_animator_closed_before_starting_still_rests_the_robot() -> None:
+async def test_an_animator_closed_before_starting_never_moves_the_robot() -> None:
     robot = RecordingRobot()
-    await Animator(robot).close()
-    assert robot.targets == [REST] and robot.closed
+    await Animator(SafeRobot(robot)).close()
+    assert not robot.events and not robot.targets and robot.closed
 
 
 def test_asked_to_identify_while_waiting_to_pair_it_wiggles_its_antennas_head_at_rest() -> None:
     clock = Clock()
-    animator = Animator(RecordingRobot(), clock=clock)
+    animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
     animator.identify()
     poses = []
     for _ in range(20):

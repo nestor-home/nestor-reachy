@@ -1,21 +1,45 @@
 """A recording robot and a manual clock."""
 
+import asyncio
+from typing import Any
+
 from nestor_reachy import Pose, Robot
 
 
 class RecordingRobot(Robot):
+    """The motors as calls: every target, and every motion or torque change in `events`, in order."""
+
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.targets: list[Pose] = []
+        self.events: list[tuple[Any, ...]] = []
         self.closed = False
+        self.moving: asyncio.Event | None = None  # set: a goto waits for it before returning
 
     async def set_target(self, pose: Pose) -> None:
-        if self.fail:
-            raise ConnectionError("the daemon is gone")
+        self._check()
         self.targets.append(pose)
+
+    async def goto(self, pose: Pose, duration_s: float) -> None:
+        self._check()
+        self.events.append(("goto", pose, duration_s))
+        if self.moving is not None:
+            await self.moving.wait()
+
+    async def lie_down(self, duration_s: float) -> None:
+        self._check()
+        self.events.append(("lie down", duration_s))
+
+    async def torque(self, on: bool) -> None:
+        self._check()
+        self.events.append(("torque", on))
 
     async def close(self) -> None:
         self.closed = True
+
+    def _check(self) -> None:
+        if self.fail:
+            raise ConnectionError("the daemon is gone")
 
 
 class Clock:

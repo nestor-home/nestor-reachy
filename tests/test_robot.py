@@ -1,4 +1,4 @@
-"""Connecting to the Reachy Mini twin, with the daemon and the SDK replaced."""
+"""Connecting to a Reachy Mini, with the daemon and the SDK replaced."""
 
 import sys
 from types import SimpleNamespace
@@ -7,7 +7,10 @@ from typing import Any
 import httpx
 import pytest
 
-from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect_twin
+from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
+from nestor_reachy.robot import SOFT_S, stop
+
+SLEEP_HEAD = "the SDK's sleep pose"
 
 
 def daemon(status: Any) -> httpx.MockTransport:
@@ -17,13 +20,30 @@ def daemon(status: Any) -> httpx.MockTransport:
 class FakeMini:
     def __init__(self, **options: Any) -> None:
         self.options = options
-        self.targets: list[tuple[dict[str, Any], list[float]]] = []
+        self.calls: list[tuple[Any, ...]] = []
         self.exited = False
+        self.gone = False
+
+    def _check(self) -> None:
+        if self.gone:
+            raise ConnectionError("gone")
 
     def set_target(self, *, head: dict[str, Any], antennas: list[float]) -> None:
-        self.targets.append((head, antennas))
+        self.calls.append(("set", head, antennas))
+
+    def goto_target(self, *, head: Any, antennas: list[float], duration: float) -> None:
+        self._check()
+        self.calls.append(("goto", head, antennas, duration))
+
+    def enable_motors(self) -> None:
+        self.calls.append(("torque", True))
+
+    def disable_motors(self) -> None:
+        self._check()
+        self.calls.append(("torque", False))
 
     def __exit__(self, *exc: object) -> None:
+        self._check()
         self.exited = True
 
 
@@ -39,48 +59,70 @@ def sdk(monkeypatch: pytest.MonkeyPatch) -> list[FakeMini]:
 
     monkeypatch.setitem(sys.modules, "reachy_mini", SimpleNamespace(ReachyMini=mini))
     monkeypatch.setitem(sys.modules, "reachy_mini.utils", SimpleNamespace(create_head_pose=lambda **pose: pose))
+    monkeypatch.setitem(
+        sys.modules,
+        "reachy_mini.reachy_mini",
+        SimpleNamespace(SLEEP_HEAD_POSE=SLEEP_HEAD, SLEEP_ANTENNAS_JOINT_POSITIONS=[-3.05, 3.05]),
+    )
     return made
 
 
-async def test_the_simulated_twin_is_driven_through_the_safety_boundary(sdk: list[FakeMini]) -> None:
-    robot = await connect_twin("http://127.0.0.1:8000", transport=daemon({"simulation_enabled": True}))
+async def test_the_simulated_twin_is_driven_through_the_safety_policy(sdk: list[FakeMini]) -> None:
+    robot = await connect("http://127.0.0.1:8000", transport=daemon({"simulation_enabled": True}))
     assert isinstance(robot, SafeRobot)
     [mini] = sdk
-    assert (mini.options["port"], mini.options["spawn_daemon"]) == (8000, False)
+    assert (mini.options["port"], mini.options["spawn_daemon"], mini.options["media_backend"]) == (
+        8000,
+        False,
+        "no_media",
+    ), "the robot's sound card stays free for the satellite"
 
+    await robot.start()
     await robot.set_target(Pose(roll=99, antennas=(0.1, 0.2)))
     await robot.close()
-    (head, antennas), (rest_head, rest_antennas) = mini.targets
-    assert (head["roll"], head["degrees"], head["mm"], antennas) == (20.0, True, True, [0.1, 0.2])
-    assert rest_antennas == list(REST.antennas) and rest_head["pitch"] == 0 and mini.exited
+    (on, start, target, lie_down, off) = mini.calls
+    assert on == ("torque", True) and off == ("torque", False) and mini.exited
+    assert start[0] == "goto" and start[1]["pitch"] == 0 and start[2:] == (list(REST.antennas), SOFT_S)
+    assert target[0] == "set" and 0 < target[1]["roll"] <= 20.0 and target[1]["degrees"] and target[1]["mm"]
+    assert lie_down == ("goto", SLEEP_HEAD, [-3.05, 3.05], SOFT_S)
 
 
-async def test_a_physical_robot_is_refused(sdk: list[FakeMini]) -> None:
-    assert await connect_twin(transport=daemon({"simulation_enabled": False})) is None
+async def test_a_physical_robot_moves_only_with_explicit_consent(sdk: list[FakeMini]) -> None:
+    physical = daemon({"simulation_enabled": False})
+    assert await connect(transport=physical) is None
     assert not sdk
+    assert isinstance(await connect(transport=physical, motors=True), SafeRobot)
 
 
 async def test_without_a_daemon_there_is_no_body() -> None:
-    assert await connect_twin("http://127.0.0.1:9") is None
-    assert await connect_twin(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text="<html>"))) is None
+    assert await connect("http://127.0.0.1:9") is None
+    assert await connect(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text="<html>"))) is None
 
 
 async def test_without_the_sdk_there_is_no_body(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "reachy_mini", None)
-    assert await connect_twin(transport=daemon({"simulation_enabled": True})) is None
+    assert await connect(transport=daemon({"simulation_enabled": True})) is None
 
 
-async def test_a_twin_that_refuses_the_connection_gives_no_body(sdk: list[FakeMini]) -> None:
-    assert await connect_twin("http://127.0.0.1:9999", transport=daemon({"simulation_enabled": True})) is None
+async def test_a_robot_that_refuses_the_connection_gives_no_body(sdk: list[FakeMini]) -> None:
+    assert await connect("http://127.0.0.1:9999", transport=daemon({"simulation_enabled": True})) is None
 
 
-async def test_closing_a_lost_robot_does_not_raise(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Gone:
-        def set_target(self, **_: Any) -> None:
-            raise ConnectionError("gone")
+async def test_closing_a_lost_robot_does_not_raise(sdk: list[FakeMini]) -> None:
+    mini = FakeMini()
+    robot = SafeRobot(ReachyMiniRobot(mini))
+    await robot.start()
+    mini.gone = True
+    await robot.close()
 
-        def __exit__(self, *exc: object) -> None:
-            raise ConnectionError("gone")
 
-    monkeypatch.setitem(sys.modules, "reachy_mini.utils", SimpleNamespace(create_head_pose=lambda **pose: pose))
-    await ReachyMiniRobot(Gone()).close()
+async def test_the_daemon_cuts_the_motors_from_outside() -> None:
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json={"status": "motors changed to disabled mode"})
+
+    assert await stop(transport=httpx.MockTransport(answer))
+    assert asked == ["POST /api/motors/set_mode/disabled"]
+    assert not await stop("http://127.0.0.1:9")
