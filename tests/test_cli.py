@@ -1,10 +1,24 @@
+import asyncio
+import io
 import os
+import signal
 import sys
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from nestor_satellite import PAIRING_CODE, PAIRING_URI, UPDATE, PairingFailed
+from nestor_satellite import (
+    AUDIO_CAPTURE,
+    PAIRING_CODE,
+    PAIRING_URI,
+    SPEECH_ACTIVITY,
+    UPDATE,
+    PairingFailed,
+    Satellite,
+    Waking,
+    detectors,
+)
+from nestor_satellite.detectors import MicroWakeWord
 
 from nestor_reachy import ReachySatellite, cli
 
@@ -119,3 +133,81 @@ def test_twin_starts_the_simulated_daemon(monkeypatch: pytest.MonkeyPatch) -> No
     assert headless[0] == sys.executable, "no viewer: no need for mjpython"
     assert "--sim" in headless and "--headless" in headless and headless[-1] == "0"
     assert windowed[0].endswith("mjpython") and "--headless" not in windowed
+
+
+async def serve_until(monkeypatch: pytest.MonkeyPatch, argv: list[str], during: Any) -> ReachySatellite:
+    """Run `serve` with `argv`, the satellite's own run replaced by `during(reachy)`."""
+    ran: list[ReachySatellite] = []
+
+    async def no_twin(url: str) -> None:
+        return None
+
+    async def run(self: ReachySatellite) -> None:
+        ran.append(self)
+        await during(self)
+
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
+    monkeypatch.setattr(cli, "connect_twin", no_twin)
+    monkeypatch.setattr(ReachySatellite, "run", run)
+    await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon", *argv]))
+    return ran[0]
+
+
+async def nothing(reachy: ReachySatellite) -> None:
+    return None
+
+
+async def test_it_wakes_on_hey_jarvis_and_reports_speech_in_the_room_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reachy = await serve_until(monkeypatch, [], nothing)
+    assert {AUDIO_CAPTURE, SPEECH_ACTIVITY} <= reachy.satellite.manifest.names, "it hears the room while asleep (W7)"
+    assert reachy.satellite.waking is Waking.ASLEEP
+
+
+def test_its_word_and_threshold_are_set_on_its_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[tuple[str, float | None]] = []
+
+    class Word(MicroWakeWord):
+        def __init__(self, model: str, *, threshold: float | None = None) -> None:
+            made.append((model, threshold))
+            super().__init__(model, threshold=threshold)
+
+    monkeypatch.setattr(detectors, "MicroWakeWord", Word)
+    asyncio.run(serve_until(monkeypatch, ["--wake-word", "okay_nabu", "--wake-threshold", "0.8"], nothing))
+    assert made == [("okay_nabu", 0.8)]
+    with pytest.raises(SystemExit, match="no wake word model"):
+        cli.main(["run", "--core", "http://h:8471", "--room", "salon", "--wake-word", "hey_nestor"])
+
+
+async def test_signals_mute_and_unmute_it_and_it_can_start_muted(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Waking] = []
+
+    async def signalled(reachy: ReachySatellite) -> None:
+        seen.append(reachy.satellite.waking)
+        os.kill(os.getpid(), signal.SIGUSR2)
+        await asyncio.sleep(0.05)
+        seen.append(reachy.satellite.waking)
+        os.kill(os.getpid(), signal.SIGUSR1)
+        await asyncio.sleep(0.05)
+        seen.append(reachy.satellite.waking)
+
+    await serve_until(monkeypatch, ["--muted"], signalled)
+    assert seen == [Waking.MUTED, Waking.ASLEEP, Waking.MUTED]
+
+
+async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pressed: list[str] = []
+    awake = iter([False, True])  # the first line finds no audio link yet, the second wakes it
+    monkeypatch.setattr(Satellite, "cancel", lambda self: pressed.append("cancel") or len(pressed) > 3)
+    monkeypatch.setattr(Satellite, "wake", lambda self: pressed.append("wake") or next(awake))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n\n\n"))
+
+    async def pressing(reachy: ReachySatellite) -> None:
+        await asyncio.sleep(0.1)
+
+    await serve_until(monkeypatch, ["--enter-to-talk", "--lang", "en"], pressing)
+    assert pressed == ["cancel", "wake", "cancel", "wake", "cancel"], "asleep a line wakes it, awake it cuts it off"
+    assert "Not awake" in caplog.text, "a line that could not wake it says why"

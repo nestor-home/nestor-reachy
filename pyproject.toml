@@ -13,7 +13,7 @@ authors = [{ name = "Mathis Lambert" }]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
-    "nestor-satellite[voice]>=0.6,<0.7",
+    "nestor-satellite[voice,wake]>=0.7,<0.8",
 ]
 keywords = ["nestor", "satellite", "reachy mini", "robotics"]
 classifiers = [

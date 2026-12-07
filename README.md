@@ -2,17 +2,59 @@
 
 [Reachy Mini](https://www.pollen-robotics.com/reachy-mini/) as a satellite of
 [Nestor](https://github.com/nestor-home/nestor): the assistant speaks and listens through it, and
-its head and antennas follow the conversation: listening, thinking, speaking, nodding on each word,
-laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
+its head and antennas follow the conversation: asleep, woken, listening, thinking, speaking, nodding on
+each word, laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
 
-> **Status:** the MuJoCo twin only. A physical robot is refused until its safety policy is
-> validated on hardware; the robot's own microphone and speaker come later.
+> **Status:** run on the MuJoCo twin only, never on a physical Reachy Mini yet. A physical robot's
+> motors are refused until its safety policy is validated on hardware: on the real robot, it is a
+> voice satellite without a body for now.
 
 ```bash
 pip install "nestor-reachy[reachy,audio]"
 nestor-reachy twin --headless &                               # the simulated robot
 nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
 ```
+
+## Waking
+
+The microphone goes to Nestor only once the robot is woken; asleep, it sends silence. It wakes on
+"hey jarvis", heard on the device (microWakeWord, Apache-2.0), and its voice activity (Silero VAD)
+tells Nestor when people speak in the room without sending a sound. Nestor puts it back to sleep
+once it has answered.
+
+| State | The robot |
+|---|---|
+| Asleep | head lowered, antennas down and still |
+| Woken | head up and antennas flicking up at once, while the microphone already goes to Nestor |
+| Listening, thinking, speaking | as Nestor says, asleep or awake (Nestor can speak to a sleeping robot) |
+| Muted | head turned aside, antennas folded, no motion: nothing wakes it |
+
+```bash
+nestor-reachy run --room salon --wake-word okay_nabu --wake-threshold 0.8   # hey_jarvis by default
+nestor-reachy run --room bureau --enter-to-talk   # also an empty line wakes it, another cuts it off
+nestor-reachy run --room salon --muted            # SIGUSR1 mutes it, SIGUSR2 unmutes it
+```
+
+`--wake-word` takes a built-in model (`hey_jarvis`, `okay_nabu`, `hey_mycroft`, `alexa`) or the path
+to a microWakeWord JSON file. Mute from a service manager with `systemctl kill -s USR1 <unit>` or
+`pkill -USR1 -f nestor-reachy`. The Reachy Mini has no button of its own to wake or mute it.
+
+## On the Reachy Mini
+
+The robot's microphone array and speaker are one USB sound card, **Reachy Mini Audio**: on the Lite,
+it appears on the computer the robot is plugged into; on the Wireless, on its own Raspberry Pi, where
+the Reachy SDK shares it through ALSA (`~/.asoundrc`: `reachymini_audio_src`, `reachymini_audio_sink`).
+The driver uses the system's default devices unless told otherwise: list them, then name the robot's.
+
+```bash
+python -m sounddevice                                         # the PortAudio devices, by index and name
+nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio" -v
+```
+
+Not measured yet, on any Reachy Mini: which of the array's channels it hears, how far the word
+carries, how often it wakes by mistake (television, music, conversation), and whether the Wireless'
+daemon leaves the card to another program. The threshold of the word is the model's until a bench
+says otherwise.
 
 ## Pairing
 

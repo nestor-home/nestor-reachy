@@ -3,12 +3,17 @@
     nestor-reachy twin --headless            # the simulated robot (MuJoCo), needs the `reachy` extra
     nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
     nestor-reachy run --core http://nestor.local:8471 --room salon   # once paired, or to pair by its device code
+    nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
 
 Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or
-`NESTOR_PAIRING_URI`), or type in Nestor the code it says on its speaker (and logs). On the twin,
-the voice goes through this machine's microphone and speaker (`audio` extra). With `--managed`, a
-person can update it from Nestor: it installs the newer version from PyPI into the environment it
-runs from, then starts again with the same command (run it under a service manager all the same).
+`NESTOR_PAIRING_URI`), or type in Nestor the code it says on its speaker (and logs). Its microphone goes to
+Nestor only once woken: by its word ("hey jarvis" unless `--wake-word` says otherwise), heard on the device, or
+by Enter with `--enter-to-talk` (an empty line wakes it, another cuts it off). `--muted` starts it muted;
+SIGUSR1 mutes it, SIGUSR2 unmutes it. The voice goes through the machine's default microphone and speaker
+(`audio` extra), or the PortAudio devices named by `--input-device` and `--output-device` (the robot's own:
+"Reachy Mini Audio"). With `--managed`, a person can update it from Nestor: it installs the newer version from
+PyPI into the environment it runs from, then starts again with the same command (run it under a service manager all
+the same).
 """
 
 import argparse
@@ -17,13 +22,17 @@ import contextlib
 import logging
 import os
 import shutil
+import signal
 import sys
+import threading
 from collections.abc import Sequence
 
 from nestor_satellite import InvalidEnrollment, PairingFailed
 
 from nestor_reachy.driver import DISTRIBUTION, ReachySatellite
 from nestor_reachy.robot import DAEMON, connect_twin
+
+logger = logging.getLogger(__name__)
 
 
 def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -42,6 +51,19 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument("--daemon", default=DAEMON, help="the Reachy Mini daemon (simulated only, for now)")
     run.add_argument("--token-file", help="where the token is kept (default: ~/.config/nestor-reachy/<id>.json)")
     run.add_argument(
+        "--wake-word",
+        default="hey_jarvis",
+        help="wake on this word, heard on the device: hey_jarvis (default), okay_nabu, hey_mycroft, alexa, or a "
+        "microWakeWord JSON file",
+    )
+    run.add_argument("--wake-threshold", type=float, help="how sure of the word, from 0 to 1 (default: the model's)")
+    run.add_argument(
+        "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
+    )
+    run.add_argument("--muted", action="store_true", help="start muted (SIGUSR1 mutes, SIGUSR2 unmutes)")
+    run.add_argument("--input-device", help="PortAudio input device, name or index (default: the system's)")
+    run.add_argument("--output-device", help="PortAudio output device, name or index (default: the system's)")
+    run.add_argument(
         "--managed", action="store_true", help="a person can update it from Nestor (from PyPI, into this environment)"
     )
     run.add_argument("-v", "--verbose", action="store_true")
@@ -51,8 +73,11 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 async def serve(args: argparse.Namespace) -> None:
+    from nestor_satellite.detectors import MicroWakeWord, SileroVad
     from nestor_satellite.devices import Microphone, Speaker
     from nestor_satellite.pypi import PypiUpdater
+
+    wake_word = MicroWakeWord(args.wake_word, threshold=args.wake_threshold)  # a wrong word fails before connecting
 
     robot = await connect_twin(args.daemon)
     device_id = args.id or f"reachy-{args.room}"
@@ -61,14 +86,50 @@ async def serve(args: argparse.Namespace) -> None:
         args.room,
         robot=robot,
         tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
-        source=Microphone(),
-        sink=Speaker(),
+        source=Microphone(device=_device(args.input_device)),
+        sink=Speaker(device=_device(args.output_device)),
+        wake_word=wake_word,
+        vad=SileroVad(),
         device_id=device_id,
         enrollment=args.pairing_uri or args.pairing_code,
         locale=args.lang,
         updater=PypiUpdater(f"{DISTRIBUTION}[audio]", module="nestor_reachy") if args.managed else None,
     )
-    await satellite.run()
+    if args.muted:
+        satellite.satellite.mute()
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGUSR1, satellite.satellite.mute)
+    loop.add_signal_handler(signal.SIGUSR2, satellite.satellite.unmute)
+    talking = asyncio.create_task(_talk(satellite)) if args.enter_to_talk else None
+    try:
+        await satellite.run()
+    finally:
+        if talking is not None:
+            talking.cancel()
+        loop.remove_signal_handler(signal.SIGUSR1)
+        loop.remove_signal_handler(signal.SIGUSR2)
+
+
+async def _talk(reachy: ReachySatellite) -> None:
+    """Each line of stdin wakes the robot, or cuts it off when awake; read in a daemon thread, which a blocked read
+    never holds."""
+    loop = asyncio.get_running_loop()
+    lines: asyncio.Queue[str | None] = asyncio.Queue()
+
+    def read() -> None:
+        for line in sys.stdin:
+            loop.call_soon_threadsafe(lines.put_nowait, line)
+        loop.call_soon_threadsafe(lines.put_nowait, None)
+
+    threading.Thread(target=read, name="stdin", daemon=True).start()
+    satellite = reachy.satellite
+    while await lines.get() is not None:
+        if not (satellite.cancel() or satellite.wake()):
+            logger.warning("%s", satellite.messages("wake-refused"))
+
+
+def _device(value: str | None) -> int | str | None:
+    return int(value) if value is not None and value.isdigit() else value
 
 
 def twin(headless: bool) -> None:
@@ -94,7 +155,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     with contextlib.suppress(KeyboardInterrupt):
         try:
             asyncio.run(serve(args))
-        except (InvalidEnrollment, ValueError) as error:
+        except (InvalidEnrollment, ValueError) as error:  # ValueError: also an unknown wake word
             sys.exit(f"nestor-reachy: {error}")
         except PairingFailed:
             sys.exit(1)  # already said why, in the log

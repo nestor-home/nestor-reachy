@@ -2,8 +2,9 @@
 
 Safety never depends on the network: the animation loop runs locally and rests the robot when the
 link to the core is down, or when nothing has been heard from it (intent or audio) for
-`watchdog_s`: a frozen core cannot leave the head mid-gesture. Asked to identify itself, it wiggles
-its antennas for a moment, even at rest (while it waits to be paired, the link is not up yet).
+`watchdog_s`: a frozen core cannot leave the head mid-gesture. It shows where the microphone stands: asleep, woken
+(at once, while the microphone already goes to the core: the motion never delays it), or muted. Asked to identify
+itself, it wiggles its antennas for a moment, even at rest (while it waits to be paired, the link is not up yet).
 """
 
 import asyncio
@@ -12,7 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from nestor_satellite import Behavior, Body, Expression
+from nestor_satellite import Behavior, Body, Expression, Waking
 
 from nestor_reachy.pose import RATE_HZ, REST, Pose, identify, pose
 from nestor_reachy.robot import Robot
@@ -26,6 +27,8 @@ class Animator(Body):
         self._watchdog_s = watchdog_s
         self._clock = clock
         self._behavior = Behavior.IDLE
+        self._waking = Waking.ASLEEP
+        self._woke_at: float | None = None
         self._expression: Expression | None = None
         self._expression_at = 0.0
         self._beat_at: float | None = None
@@ -45,6 +48,12 @@ class Animator(Body):
 
     def beat(self) -> None:
         self._beat_at = self._clock()
+
+    def waking(self, state: Waking) -> None:
+        self._waking = state
+        self._woke_at = self._clock() if state is Waking.AWAKE else None
+        if state is not Waking.AWAKE and self._behavior in (Behavior.LISTENING, Behavior.THINKING):
+            self._behavior = Behavior.IDLE  # they end with the microphone; its voice goes on speaking
 
     def identify(self) -> None:
         self._identify_at = self._clock()
@@ -74,6 +83,8 @@ class Animator(Body):
             current = pose(
                 self._behavior,
                 now,
+                waking=self._waking,
+                woke_age=None if self._woke_at is None else now - self._woke_at,
                 expression=self._expression,
                 expression_age=now - self._expression_at,
                 beat_age=None if self._beat_at is None else now - self._beat_at,
