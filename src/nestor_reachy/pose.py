@@ -55,9 +55,6 @@ class Pose:
 
 
 REST = Pose()
-# The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`): the head laid on the body, 21 mm back,
-# antennas folded down. Outside `LIMITS` on purpose: only the SDK's own `goto` reaches it, never a target.
-SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +124,7 @@ def pose(
 
     if beat_age is not None and beat_age < BEAT_S:
         nod = math.sin(math.pi * beat_age / BEAT_S)
-        current = Pose(current.roll, current.pitch + 4 * nod, current.yaw, current.z, current.antennas)
+        current = replace(current, pitch=current.pitch + 4 * nod)
 
     if expression is not None and expression_age < EXPRESSION_S:
         weight = math.sin(math.pi * expression_age / EXPRESSION_S)  # rises, then fades back
@@ -141,8 +138,7 @@ def identify(current: Pose, age: float) -> Pose:
     if not 0 <= age < IDENTIFY_S:
         return current
     swing = 0.6 * math.sin(2 * math.pi * 3 * age)
-    antennas = (current.antennas[0] - swing, current.antennas[1] + swing)
-    return Pose(current.roll, current.pitch, current.yaw, current.z, antennas).clamped()
+    return replace(current, antennas=(current.antennas[0] - swing, current.antennas[1] + swing)).clamped()
 
 
 def _expression(expression: Expression, age: float) -> Pose:

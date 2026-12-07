@@ -8,7 +8,8 @@
   then the motors are turned off, even when lying down failed: the robot is limp and can be handled.
 - P4. `halt` turns the motors off at once, with no motion; nothing turns them on again until the program restarts,
   not even a command that was in flight when it came.
-- P5. `rest` lays the head down and turns the motors off; `start` (or the next target) raises it again as in P2.
+- P5. `rest` lays the head down and turns the motors off; `start` raises it again as in P2. No target is sent
+  before the head has risen.
 - P6. `connect` drives a physical robot only with `motors=True`; the MuJoCo twin always, through the same policy.
 
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
@@ -83,7 +84,7 @@ class SafeRobot:
         self._sent_at = 0.0
         self._powered = False  # the motors may be on: asked to turn on, and not yet turned off
         self._turn = asyncio.Lock()  # one command at a time, in the order asked
-        self._commands: set[asyncio.Task[bool]] = set()  # carried out even when their callers are gone
+        self._commands: set[asyncio.Task[Any]] = set()  # carried out even when their callers are gone
         self._halting: asyncio.Future[None] | None = None
         self.halted = False
 
@@ -95,23 +96,23 @@ class SafeRobot:
     async def start(self) -> None:
         """P2: the motors on, then the head from where it is to rest, no faster than `speeds` at its peak."""
         self._powered = True  # from the moment it is asked: a soft stop then turns them off, whatever came next
-        present: list[Pose] = []
-        if (
-            await self._command(lambda: self._read(present))
-            and await self._command(lambda: self._robot.torque(True))
-            and await self._command(lambda: self._robot.goto(REST, self._rise_s(present[0])))
-        ):
+        present = await self._command(self._robot.present)
+        if present is None:  # halted
+            return
+        await self._command(lambda: self._robot.torque(True))
+        await self._command(lambda: self._robot.goto(REST, self._rise_s(present)))
+        if not self.halted:
             self._at, self._sent_at = REST, self._clock()
 
     async def set_target(self, pose: Pose) -> None:
-        """P1; with the motors off (P5), they are turned on and the head rises first (P2)."""
+        """P1; nothing is sent until `start` has raised the head (P2, P5)."""
         if self._at is None:
-            await self.start()
-        if self._at is None:  # halted
             return
         now = self._clock()
         step = toward(self._at, pose.clamped(self._limits), min(now - self._sent_at, STALL_S), self._speeds)
-        if step == self._at or await self._command(lambda: self._robot.set_target(step)):
+        if step != self._at:
+            await self._command(lambda: self._robot.set_target(step))
+        if not self.halted:
             self._at, self._sent_at = step, now
 
     async def rest(self) -> None:
@@ -122,7 +123,8 @@ class SafeRobot:
         try:
             await self._command(lambda: self._robot.lie_down(SOFT_S))
         finally:  # lying down failed or not, the motors go off
-            if await self._command(lambda: self._robot.torque(False)):
+            await self._command(lambda: self._robot.torque(False))
+            if not self.halted:
                 self._powered = False
 
     def halt(self) -> None:
@@ -139,29 +141,26 @@ class SafeRobot:
             await asyncio.gather(self._halting, return_exceptions=True)
         await self._robot.close()
 
-    async def _read(self, into: list[Pose]) -> None:
-        into.append(await self._robot.present())
-
     def _rise_s(self, present: Pose) -> float:
         return max(SOFT_S, MIN_JERK_PEAK * travel_s(present, REST, self._speeds))
 
-    async def _command(self, send: Callable[[], Awaitable[None]]) -> bool:
-        """Send one command after those asked before, to its end; whether the robot still runs (not halted)."""
+    async def _command[T](self, send: Callable[[], Awaitable[T]]) -> T | None:
+        """Send one command after those asked before, to its end; what it returned, or `None` once halted."""
         command = asyncio.ensure_future(self._in_turn(send))
         self._commands.add(command)
         command.add_done_callback(self._commands.discard)
         return await asyncio.shield(command)
 
-    async def _in_turn(self, send: Callable[[], Awaitable[None]]) -> bool:
+    async def _in_turn[T](self, send: Callable[[], Awaitable[T]]) -> T | None:
         async with self._turn:
             if self.halted:
-                return False
+                return None
             try:
-                await send()
+                result = await send()
             finally:
                 if self.halted:  # the halt came while this was being sent: it wins
                     await self._robot.torque(False)
-            return not self.halted
+            return None if self.halted else result
 
 
 class ReachyMiniRobot(Robot):

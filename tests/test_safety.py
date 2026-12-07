@@ -5,10 +5,10 @@ import asyncio
 from nestor_satellite import Behavior, Expression, Waking
 
 from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
-from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, SLEEP, travel_s
+from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, travel_s
 from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S
 
-from .doubles import Clock, RecordingRobot, linked
+from .doubles import SLEEP, Clock, RecordingRobot, linked
 
 FRAME = 1 / RATE_HZ
 FAST = Speeds(1e9, 1e9, 1e9)
@@ -100,12 +100,19 @@ async def test_an_emergency_stop_while_the_head_rises_leaves_the_motors_off() ->
     motors = RecordingRobot()
     motors.waits["goto"] = asyncio.Event()
     robot = SafeRobot(motors)
-    rising = asyncio.create_task(robot.set_target(Pose(pitch=-5)))  # unpowered: the motors on, the head rises first
+    rising = asyncio.create_task(robot.start())
     await asyncio.sleep(0)
     robot.halt()
     motors.waits["goto"].set()
     await rising
+    await robot.set_target(Pose(pitch=-5))
     assert motors.events[-1] == ("torque", False) and not motors.targets
+
+
+async def test_no_target_is_sent_before_the_head_has_risen() -> None:
+    motors = RecordingRobot()
+    await SafeRobot(motors).set_target(Pose(pitch=-5))
+    assert not motors.events and not motors.targets, "the motors stay off, the head where it is"
 
 
 async def test_asleep_for_a_while_it_lies_down_unpowered_and_rises_when_woken() -> None:
@@ -206,7 +213,8 @@ async def test_the_robot_is_animated_at_30_hz() -> None:
 
 
 async def test_losing_the_robot_does_not_break_anything() -> None:
-    robot = RecordingRobot(fail=True)
+    robot = RecordingRobot()
+    robot.breaks.add("present")  # gone from the first call
     animator = Animator(SafeRobot(robot))
     await animator.start()
     await asyncio.sleep(0.05)

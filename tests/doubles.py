@@ -8,7 +8,10 @@ from typing import Any
 from nestor_satellite import Behavior, SilenceSource
 
 from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
-from nestor_reachy.pose import SLEEP
+
+# The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`) as far as a `Pose` says it: the head
+# laid on the body, antennas folded down. Outside `LIMITS`: only the SDK's own `goto` reaches it.
+SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
 
 
 class Clock:
@@ -22,10 +25,9 @@ class Clock:
 class RecordingRobot(Robot):
     """The motors as calls: every target, and every motion or torque change in `events`, in order; the head is
     `at` the last pose it was sent to (at rest to begin with). A motion named in `waits` waits for its event before
-    it is done; one named in `breaks` (or any, with `fail`) raises; with a `clock`, a motion takes its duration."""
+    it is done; one named in `breaks` raises; with a `clock`, a motion takes its duration."""
 
-    def __init__(self, *, fail: bool = False, clock: Clock | None = None) -> None:
-        self.fail = fail
+    def __init__(self, *, clock: Clock | None = None) -> None:
         self.breaks: set[str] = set()
         self.waits: dict[str, asyncio.Event] = {}
         self.clock = clock
@@ -61,7 +63,7 @@ class RecordingRobot(Robot):
         self.closed = True
 
     async def _call(self, name: str, duration_s: float = 0.0) -> None:
-        if self.fail or name in self.breaks:
+        if name in self.breaks:
             raise ConnectionError("the daemon is gone")
         if name in self.waits:
             await self.waits[name].wait()

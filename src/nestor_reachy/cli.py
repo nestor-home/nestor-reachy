@@ -78,8 +78,8 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--managed", action="store_true", help="a person can update it from Nestor (from PyPI, into this environment)"
     )
     run.add_argument("-v", "--verbose", action="store_true")
-    halt = commands.add_parser("stop", help="emergency stop: the robot's motors off at once, no motion")
-    halt.add_argument("--daemon", default=DAEMON, help=f"the Reachy Mini daemon (default: {DAEMON})")
+    emergency = commands.add_parser("stop", help="emergency stop: the robot's motors off at once, no motion")
+    emergency.add_argument("--daemon", default=DAEMON, help=f"the Reachy Mini daemon (default: {DAEMON})")
     twin = commands.add_parser("twin", help="start the simulated Reachy Mini (MuJoCo daemon)")
     twin.add_argument("--headless", action="store_true", help="no window")
     return parser.parse_args(argv)
@@ -137,20 +137,27 @@ async def emergency_stop(daemon: str) -> tuple[int, bool]:
     """P4 from another terminal: the drivers of this daemon run by this user are told (SIGQUIT), so that none turns
     the motors on again, then the daemon turns them off, even under a driver that hangs. How many drivers were told,
     and whether the daemon cut the motors."""
-    daemon = _key(daemon)
+    daemon = _daemon_key(daemon)
     told = 0
     with contextlib.suppress(OSError):  # whatever happens here, the daemon turns the motors off below
         for entry in _drivers().glob("*.pid"):
-            with contextlib.suppress(OSError, ValueError), entry.open() as file:
-                try:  # a running driver holds its file locked: a free lock is a driver gone without cleaning up
-                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    if file.read() == daemon:
-                        os.kill(int(entry.stem), signal.SIGQUIT)
-                        told += 1
-                else:
-                    entry.unlink()
+            with contextlib.suppress(OSError, ValueError):
+                if _drives(entry, daemon):
+                    os.kill(int(entry.stem), signal.SIGQUIT)
+                    told += 1
     return told, await stop(daemon)
+
+
+def _drives(entry: Path, daemon: str) -> bool:
+    """Whether the driver listed in `entry` runs and drives `daemon`. A running driver holds its file locked: a free
+    lock is a driver gone without cleaning up, whose listing is cleared."""
+    with entry.open() as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return file.read() == daemon
+        entry.unlink()
+        return False
 
 
 @contextlib.contextmanager
@@ -160,7 +167,7 @@ def _driving(daemon: str) -> Generator[None]:
     entry, draft = listing / f"{os.getpid()}.pid", listing / f"{os.getpid()}.draft"
     with draft.open("w") as file:
         fcntl.flock(file, fcntl.LOCK_EX)  # locked before it is listed: never taken for a leftover
-        file.write(_key(daemon))
+        file.write(_daemon_key(daemon))
         file.flush()
         draft.replace(entry)
         try:
@@ -178,7 +185,7 @@ def _drivers() -> Path:
     return root
 
 
-def _key(daemon: str) -> str:
+def _daemon_key(daemon: str) -> str:
     return daemon.rstrip("/")
 
 

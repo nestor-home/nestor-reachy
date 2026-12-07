@@ -12,6 +12,8 @@ from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
 from nestor_reachy.pose import travel_s
 from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S, stop
 
+from .doubles import SLEEP
+
 SLEEP_HEAD = "the SDK's sleep pose"
 
 
@@ -24,8 +26,8 @@ class FakeMini:
         self.options = options
         self.calls: list[tuple[Any, ...]] = []
         self.exited = False
-        self.gone = False
-        self.pitch, self.z, self.antennas = 24.4, -44.0, [-3.05, 3.05]  # lying on its body, as the SDK leaves it
+        self.gone = False  # the daemon gone: what closing calls (lie down, motors off, exit) raises
+        self.pitch, self.z, self.antennas = SLEEP.pitch, SLEEP.z, list(SLEEP.antennas)  # as the SDK leaves it
 
     def _check(self) -> None:
         if self.gone:
@@ -72,7 +74,7 @@ def sdk(monkeypatch: pytest.MonkeyPatch) -> list[FakeMini]:
     monkeypatch.setitem(
         sys.modules,
         "reachy_mini.reachy_mini",
-        SimpleNamespace(SLEEP_HEAD_POSE=SLEEP_HEAD, SLEEP_ANTENNAS_JOINT_POSITIONS=[-3.05, 3.05]),
+        SimpleNamespace(SLEEP_HEAD_POSE=SLEEP_HEAD, SLEEP_ANTENNAS_JOINT_POSITIONS=list(SLEEP.antennas)),
     )
     return made
 
@@ -92,11 +94,11 @@ async def test_the_simulated_twin_is_driven_through_the_safety_policy(sdk: list[
     await robot.close()
     (on, start, target, lie_down, off) = mini.calls
     assert on == ("torque", True) and off == ("torque", False) and mini.exited
-    rise = MIN_JERK_PEAK * travel_s(Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05)), REST)
+    rise = MIN_JERK_PEAK * travel_s(SLEEP, REST)
     assert start[0] == "goto" and start[1]["pitch"] == 0 and start[2] == list(REST.antennas)
     assert start[3] == pytest.approx(rise), "from where it lies, no faster than the speed limit"
     assert target[0] == "set" and 0 < target[1]["roll"] <= 20.0 and target[1]["degrees"] and target[1]["mm"]
-    assert lie_down == ("goto", SLEEP_HEAD, [-3.05, 3.05], SOFT_S, None)
+    assert lie_down == ("goto", SLEEP_HEAD, list(SLEEP.antennas), SOFT_S, None)
     assert start[4] is None, "the body is never turned"
 
 
