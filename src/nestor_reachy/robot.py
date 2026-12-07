@@ -4,8 +4,9 @@
 - P2. Started, the motors are turned on (the SDK pins their targets to the present pose first), then the head goes
   from where it is to rest in minimum jerk, in 2 s or longer when the way is long: its peak speed stays under
   `Speeds`, wherever a hand left it. The body is never turned.
-- P3. Closed (end of the program, a stop signal, a caught crash), the head lies down in the SDK's sleep pose in 2 s,
-  then the motors are turned off, even when lying down failed: the robot is limp and can be handled.
+- P3. Closed (end of the program, a stop signal, a caught crash), the head lies down in the SDK's sleep pose in 2 s
+  or longer when the way is long, as in P2, then the motors are turned off, even when lying down failed: the robot is
+  limp and can be handled. The daemon turns the motors on when it starts: until they are off, they may be on.
 - P4. `halt` turns the motors off at once, with no motion; nothing turns them on again until the program restarts,
   not even a command that was in flight when it came.
 - P5. `rest` lays the head down and turns the motors off; `start` raises it again as in P2. No target is sent
@@ -23,15 +24,16 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from nestor_reachy.pose import LIMITS, REST, SPEEDS, Limits, Pose, Speeds, toward, travel_s
+from nestor_reachy.pose import LIMITS, REST, SLEEP, SPEEDS, Limits, Pose, Speeds, toward, travel_s
 
 logger = logging.getLogger(__name__)
 
 DAEMON = "http://127.0.0.1:8000"
-SOFT_S = 2.0  # P2, P3: the shortest time the head takes to rise to rest, and the time it takes to lie down
+SOFT_S = 2.0  # P2, P3: the shortest time the head takes to rise to rest or to lie down
 MIN_JERK_PEAK = 1.875  # a minimum jerk move's peak speed, over its average one
 STALL_S = 0.1  # P1: a late frame moves the head as if it came this late at most
 
@@ -82,7 +84,7 @@ class SafeRobot:
         self._robot, self._limits, self._speeds, self._clock = robot, limits, speeds, clock
         self._at: Pose | None = None  # the last target, while the motors hold it
         self._sent_at = 0.0
-        self._powered = False  # the motors may be on: asked to turn on, and not yet turned off
+        self._powered = True  # the motors may be on: not yet turned off (the daemon turns them on when it starts)
         self._turn = asyncio.Lock()  # one command at a time, in the order asked
         self._commands: set[asyncio.Task[Any]] = set()  # carried out even when their callers are gone
         self._halting: asyncio.Future[None] | None = None
@@ -100,7 +102,7 @@ class SafeRobot:
         if present is None:  # halted
             return
         await self._command(lambda: self._robot.torque(True))
-        await self._command(lambda: self._robot.goto(REST, self._rise_s(present)))
+        await self._command(lambda: self._robot.goto(REST, self._soft_s(present, REST)))
         if not self.halted:
             self._at, self._sent_at = REST, self._clock()
 
@@ -116,12 +118,14 @@ class SafeRobot:
             self._at, self._sent_at = step, now
 
     async def rest(self) -> None:
-        """P3, P5: the head lies down in 2 s, then the motors are off."""
+        """P3, P5: the head lies down, no faster than `speeds` at its peak, then the motors are off."""
         self._at = None
         if not self._powered:
             return
         try:
-            await self._command(lambda: self._robot.lie_down(SOFT_S))
+            present = await self._command(self._robot.present)
+            if present is not None:
+                await self._command(lambda: self._robot.lie_down(self._soft_s(present, SLEEP)))
         finally:  # lying down failed or not, the motors go off
             await self._command(lambda: self._robot.torque(False))
             if not self.halted:
@@ -141,8 +145,9 @@ class SafeRobot:
             await asyncio.gather(self._halting, return_exceptions=True)
         await self._robot.close()
 
-    def _rise_s(self, present: Pose) -> float:
-        return max(SOFT_S, MIN_JERK_PEAK * travel_s(present, REST, self._speeds))
+    def _soft_s(self, start: Pose, end: Pose) -> float:
+        """A minimum jerk move from `start` to `end` in `SOFT_S` or longer: its peak speed stays under `speeds`."""
+        return max(SOFT_S, MIN_JERK_PEAK * travel_s(start, end, self._speeds))
 
     async def _command[T](self, send: Callable[[], Awaitable[T]]) -> T | None:
         """Send one command after those asked before, to its end; what it returned, or `None` once halted."""
@@ -213,8 +218,8 @@ async def connect(
     """The Reachy Mini behind a local daemon, or `None` (logged): no daemon, a physical robot without `motors`, or
     the SDK missing. Without a body, the satellite still speaks and listens."""
     try:
-        async with httpx.AsyncClient(timeout=2, transport=transport) as http:
-            status = (await http.get(f"{url}/api/daemon/status")).json()
+        async with httpx.AsyncClient(base_url=url, timeout=2, transport=transport) as http:
+            status = (await http.get("/api/daemon/status")).json()
     except (httpx.HTTPError, ValueError):
         logger.warning("no Reachy Mini daemon at %s: running without a body (start one with `nestor-reachy twin`)", url)
         return None
@@ -226,11 +231,11 @@ async def connect(
     except ImportError:
         logger.warning("the reachy-mini SDK is missing (`pip install nestor-reachy[reachy]`): running without a body")
         return None
-    host, _, port = url.removeprefix("http://").partition(":")
+    daemon = urlsplit(url)
     try:
         mini = await asyncio.to_thread(
-            ReachyMini, host=host, port=int(port or 8000), connection_mode="localhost_only", spawn_daemon=False,
-            media_backend="no_media", automatic_body_yaw=False, timeout=5,
+            ReachyMini, host=daemon.hostname, port=daemon.port or 8000, connection_mode="localhost_only",
+            spawn_daemon=False, media_backend="no_media", automatic_body_yaw=False, timeout=5,
         )  # fmt: skip
     except Exception as error:
         logger.warning("could not connect to the Reachy Mini (%s): running without a body", error)
@@ -241,7 +246,7 @@ async def connect(
 async def stop(url: str = DAEMON, *, transport: httpx.AsyncBaseTransport | None = None) -> bool:
     """P4 from outside: the daemon turns the motors off now, whatever drives them. Whether it did."""
     try:
-        async with httpx.AsyncClient(timeout=2, transport=transport) as http:
-            return (await http.post(f"{url}/api/motors/set_mode/disabled")).is_success
+        async with httpx.AsyncClient(base_url=url, timeout=2, transport=transport) as http:
+            return (await http.post("/api/motors/set_mode/disabled")).is_success
     except httpx.HTTPError:
         return False

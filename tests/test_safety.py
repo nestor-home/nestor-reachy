@@ -5,10 +5,10 @@ import asyncio
 from nestor_satellite import Behavior, Expression, Waking
 
 from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
-from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, travel_s
+from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, SLEEP, travel_s
 from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S
 
-from .doubles import SLEEP, Clock, RecordingRobot, linked
+from .doubles import Clock, RecordingRobot, laid_down, linked
 
 FRAME = 1 / RATE_HZ
 FAST = Speeds(1e9, 1e9, 1e9)
@@ -79,7 +79,7 @@ async def test_closing_lays_the_head_down_then_turns_the_motors_off() -> None:
     await asyncio.sleep(0.1)
     sent = len(motors.targets)
     await animator.close()
-    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)] and motors.closed
+    assert laid_down(motors.events) and motors.closed
     assert len(motors.targets) == sent, "no target after the soft stop"
 
 
@@ -124,7 +124,7 @@ async def test_asleep_for_a_while_it_lies_down_unpowered_and_rises_when_woken() 
         clock.now += 150
         animator.heartbeat()
         await asyncio.sleep(0.1)
-    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)]
+    assert laid_down(motors.events)
     sent = len(motors.targets)
     await asyncio.sleep(0.1)
     assert len(motors.targets) == sent, "lying down, nothing is sent"
@@ -224,10 +224,10 @@ async def test_losing_the_robot_does_not_break_anything() -> None:
     assert animator.lost and robot.closed and not robot.targets
 
 
-async def test_an_animator_closed_before_starting_never_moves_the_robot() -> None:
-    robot = RecordingRobot()
+async def test_closed_before_its_first_frame_the_robot_still_lies_down_unpowered() -> None:
+    robot = RecordingRobot()  # the daemon turned its motors on when it started
     await Animator(SafeRobot(robot)).close()
-    assert not robot.events and not robot.targets and robot.closed
+    assert laid_down(robot.events) and ("torque", True) not in robot.events and not robot.targets and robot.closed
 
 
 def test_asked_to_identify_while_waiting_to_pair_it_wiggles_its_antennas_head_at_rest() -> None:
@@ -290,6 +290,15 @@ async def test_the_head_rises_from_where_a_hand_left_it_no_faster_than_its_speed
     assert pose == REST and duration >= MIN_JERK_PEAK * travel_s(moved, REST) > SOFT_S
 
 
+async def test_the_head_lies_down_no_faster_than_its_speeds() -> None:
+    motors = RecordingRobot()
+    robot = SafeRobot(motors)
+    await robot.start()
+    await robot.close()
+    [(_, duration)] = [e for e in motors.events if e[0] == "lie down"]
+    assert duration >= MIN_JERK_PEAK * travel_s(REST, SLEEP) > SOFT_S, "44 mm down: longer than 2 s"
+
+
 async def test_a_robot_lost_on_the_way_lies_down_with_its_motors_off() -> None:
     motors = RecordingRobot()
     animator = Animator(SafeRobot(motors))
@@ -297,7 +306,7 @@ async def test_a_robot_lost_on_the_way_lies_down_with_its_motors_off() -> None:
     motors.breaks.add("set")  # a passing error from the daemon
     await animator.start()
     await asyncio.sleep(0.1)
-    assert animator.lost and motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)]
+    assert animator.lost and laid_down(motors.events)
     await animator.close()
 
 

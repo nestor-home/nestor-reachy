@@ -9,10 +9,8 @@ import httpx
 import pytest
 
 from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
-from nestor_reachy.pose import travel_s
+from nestor_reachy.pose import SLEEP, travel_s
 from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S, stop
-
-from .doubles import SLEEP
 
 SLEEP_HEAD = "the SDK's sleep pose"
 
@@ -80,7 +78,7 @@ def sdk(monkeypatch: pytest.MonkeyPatch) -> list[FakeMini]:
 
 
 async def test_the_simulated_twin_is_driven_through_the_safety_policy(sdk: list[FakeMini]) -> None:
-    robot = await connect("http://127.0.0.1:8000", transport=daemon({"simulation_enabled": True}))
+    robot = await connect("http://127.0.0.1:8000/", transport=daemon({"simulation_enabled": True}))
     assert isinstance(robot, SafeRobot)
     [mini] = sdk
     assert (mini.options["port"], mini.options["spawn_daemon"], mini.options["media_backend"]) == (
@@ -138,6 +136,6 @@ async def test_the_daemon_cuts_the_motors_from_outside() -> None:
         asked.append(f"{request.method} {request.url.path}")
         return httpx.Response(200, json={"status": "motors changed to disabled mode"})
 
-    assert await stop(transport=httpx.MockTransport(answer))
+    assert await stop("http://127.0.0.1:8000/", transport=httpx.MockTransport(answer))
     assert asked == ["POST /api/motors/set_mode/disabled"]
     assert not await stop("http://127.0.0.1:9")

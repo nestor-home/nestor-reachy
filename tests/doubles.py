@@ -8,10 +8,7 @@ from typing import Any
 from nestor_satellite import Behavior, SilenceSource
 
 from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
-
-# The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`) as far as a `Pose` says it: the head
-# laid on the body, antennas folded down. Outside `LIMITS`: only the SDK's own `goto` reaches it.
-SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
+from nestor_reachy.pose import SLEEP
 
 
 class Clock:
@@ -69,6 +66,11 @@ class RecordingRobot(Robot):
             await self.waits[name].wait()
         if self.clock is not None:
             self.clock.now += duration_s
+
+
+def laid_down(events: list[tuple[Any, ...]]) -> bool:
+    """The last calls of a soft stop: the head lies down, then the motors go off."""
+    return [event[0] for event in events[-2:]] == ["lie down", "torque"] and events[-1] == ("torque", False)
 
 
 class ToneSource(SilenceSource):

@@ -18,7 +18,7 @@ from nestor_reachy import REST, ReachySatellite, SafeRobot
 from nestor_reachy.pose import REST_ANTENNAS
 from nestor_reachy.robot import SOFT_S
 
-from .doubles import RecordingRobot, ToneSource
+from .doubles import RecordingRobot, ToneSource, laid_down
 
 ENGLISH = FluentLocalizer(catalogue_dirs(["nestor"]))  # the suite's checks, as its report names them
 
@@ -58,7 +58,7 @@ async def test_the_reachy_driver_conforms_and_its_head_follows_the_intents() -> 
     at_rest = [p for p in robot.targets if (p.roll, p.pitch, p.yaw, p.z) == (0, 0, 0, 0)]
     assert any(abs(p.antennas[1] - REST_ANTENNAS[1]) > 0.4 for p in at_rest), "it wiggled while waiting to pair"
     assert robot.events[:2] == [("torque", True), ("goto", REST, SOFT_S)], "a soft start"
-    assert robot.events[-2:] == [("lie down", SOFT_S), ("torque", False)] and robot.closed, "a soft stop"
+    assert laid_down(robot.events) and robot.closed, "a soft stop"
 
 
 async def test_without_a_robot_it_is_still_a_conforming_voice_satellite() -> None:

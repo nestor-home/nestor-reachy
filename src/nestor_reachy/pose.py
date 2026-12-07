@@ -55,12 +55,15 @@ class Pose:
 
 
 REST = Pose()
+# The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`) as far as a `Pose` says it: the head laid
+# on the body (and 21 mm back), antennas folded down. Outside `LIMITS`: only the SDK's own `goto` reaches it.
+SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
 
 
 @dataclass(frozen=True, slots=True)
 class Speeds:
     """The fastest a target may move, per axis (P1). The SDK's own quickest gesture turns the head 20° in 0.2 s
-    (100°/s on average): these stay under it. Waking, the head comes up in about 0.3 s."""
+    (100°/s on average): these stay under it. Woken with its motors on, the head comes up in about 0.3 s."""
 
     angle_deg_s: float = 60.0  # roll, pitch, yaw
     z_mm_s: float = 30.0

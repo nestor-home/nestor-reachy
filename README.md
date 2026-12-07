@@ -79,18 +79,18 @@ service manager all the same.
 Safety lives on the device, the same for the twin and the robot:
 
 - every target is clamped to the motion limits and moves no faster than 60°/s, 30 mm/s and 4 rad/s
-  for the antennas (waking, the head comes up in about 0.3 s);
+  for the antennas (woken with its motors on, the head comes up in about 0.3 s);
 - started, the motors turn on and the head goes to rest from wherever it is, in 2 s or longer when the
   way is long, without turning the body; stopped (Ctrl-C, SIGTERM, a crash, a lost connection), it lies
-  down on the body in 2 s, then the motors turn off, even when lying down failed; a second Ctrl-C or
-  SIGTERM turns them off at once;
+  down on the body the same way (about 3 s from rest), then the motors turn off, even when lying down
+  failed; a second Ctrl-C or SIGTERM turns them off at once;
 - the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
 - asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,
-  they turn on and the head rises, while the microphone already goes to Nestor.
+  they turn on and the head rises in about 3 s, while the microphone already goes to Nestor.
 
 `nestor-reachy stop` (or SIGQUIT to the driver) is the emergency stop: the motors turn off at once,
 without a motion, until the driver starts again. It tells the drivers of that daemon run by the same
-user (each lists itself in `$XDG_RUNTIME_DIR`, or the temporary directory, while it runs), then asks the
+user (each lists itself in the temporary directory while it runs), then asks the
 daemon, so it works even when a driver hangs. A driver run by another user is not told: it would turn
 the motors on again at its next rise. The daemon's dashboard (port 8000) and the power button stay
 independent ways to stop the robot.

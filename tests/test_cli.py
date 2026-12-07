@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,9 +26,8 @@ from nestor_satellite import (
 from nestor_satellite.detectors import MicroWakeWord
 
 from nestor_reachy import ReachySatellite, SafeRobot, cli
-from nestor_reachy.robot import SOFT_S
 
-from .doubles import RecordingRobot
+from .doubles import RecordingRobot, laid_down
 
 
 @pytest.fixture(autouse=True)
@@ -106,9 +106,11 @@ async def test_a_pairing_uri_is_all_a_headless_robot_needs(monkeypatch: pytest.M
 
 
 def test_a_robot_that_cannot_be_configured_or_paired_exits_with_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    body(monkeypatch)
+    motors = RecordingRobot()
+    body(monkeypatch, motors)
     with pytest.raises(SystemExit, match="NESTOR_PAIRING_URI"):
         cli.main(["run", "--room", "salon", "--pairing-code", "K7QF2M9X", "--lang", "en"])
+    assert laid_down(motors.events) and motors.closed, "the robot let go before the program ends"
 
     async def refused(reachy: ReachySatellite) -> None:
         raise PairingFailed("update the device")
@@ -184,7 +186,9 @@ async def test_the_motors_of_a_physical_robot_move_only_with_the_flag(monkeypatc
     assert [motors for _, motors in asked] == [False, True]
 
 
-async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     motors = RecordingRobot()
     body(monkeypatch, motors)
     monkeypatch.setattr(Satellite, "run", lambda self: asyncio.Event().wait())
@@ -193,7 +197,7 @@ async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypa
     os.kill(os.getpid(), signal.SIGTERM)
     with pytest.raises(asyncio.CancelledError):
         await serving
-    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)] and motors.closed, "a soft stop"
+    assert laid_down(motors.events) and motors.closed, "a soft stop"
 
     motors = RecordingRobot()
     body(monkeypatch, motors)
@@ -205,10 +209,11 @@ async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypa
     assert motors.events[-1] == ("torque", False)
     await asyncio.sleep(0.1)
     assert len(motors.targets) == sent, "no motion after the emergency stop"
+    assert "halted" in caplog.text, "the log says the body stopped for good"
     serving.cancel()
     with pytest.raises(asyncio.CancelledError):
         await serving
-    assert motors.events[-1] == ("torque", False) and ("lie down", SOFT_S) not in motors.events, "never moved again"
+    assert motors.events[-1] == ("torque", False) and "lie down" not in {e[0] for e in motors.events}, "never moved"
 
 
 async def test_a_second_stop_signal_while_it_lies_down_cuts_the_motors_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -229,10 +234,10 @@ async def test_a_second_stop_signal_while_it_lies_down_cuts_the_motors_at_once(m
     assert motors.events[-1] == ("torque", False) and motors.closed
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Where the running drivers are listed, for this test alone."""
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     return tmp_path / f"nestor-reachy-{os.getuid()}"
 
 
@@ -240,7 +245,7 @@ async def test_stop_halts_the_drivers_of_its_daemon_and_nothing_else(
     monkeypatch: pytest.MonkeyPatch, drivers: Path
 ) -> None:
     async def cut(url: str) -> bool:
-        return url == "http://127.0.0.1:8000"
+        return url == "http://localhost:8000/"
 
     monkeypatch.setattr(cli, "stop", cut)
     motors = RecordingRobot()
@@ -258,7 +263,7 @@ async def test_stop_halts_the_drivers_of_its_daemon_and_nothing_else(
             fcntl.flock(other, fcntl.LOCK_EX)
             other.write("http://127.0.0.1:8001")
             other.flush()
-            told, cut_off = await cli.emergency_stop("http://127.0.0.1:8000/")
+            told, cut_off = await cli.emergency_stop("http://localhost:8000/")  # the same daemon, spelt otherwise
             await asyncio.sleep(0.1)
             assert (told, cut_off) == (1, True)
             assert motors.events[-1] == ("torque", False), "the running driver halted"

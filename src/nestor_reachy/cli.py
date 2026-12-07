@@ -33,6 +33,7 @@ import tempfile
 from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 from nestor_satellite import InvalidEnrollment, PairingFailed
 from nestor_satellite.cli import follow_stdin
@@ -90,25 +91,32 @@ async def serve(args: argparse.Namespace) -> None:
     from nestor_satellite.devices import Microphone, Speaker
     from nestor_satellite.pypi import PypiUpdater
 
-    wake_word = MicroWakeWord(args.wake_word, threshold=args.wake_threshold)  # a wrong word fails before connecting
+    # What can fail without the robot fails before connecting to it.
+    wake_word = MicroWakeWord(args.wake_word, threshold=args.wake_threshold)
+    listing = _drivers()
+    device_id = args.id or f"reachy-{args.room}"
 
     robot = await connect(args.daemon, motors=args.motors)
-    device_id = args.id or f"reachy-{args.room}"
-    satellite = ReachySatellite(
-        args.core,
-        args.room,
-        robot=robot,
-        tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
-        source=Microphone(device=_device(args.input_device)),
-        sink=Speaker(device=_device(args.output_device)),
-        wake_word=wake_word,
-        vad=SileroVad(),
-        device_id=device_id,
-        enrollment=args.pairing_uri or args.pairing_code,
-        locale=args.lang,
-        updater=PypiUpdater(f"{DISTRIBUTION}[audio]", module="nestor_reachy") if args.managed else None,
-        sleep_after_s=args.sleep_after * 60,
-    )
+    try:
+        satellite = ReachySatellite(
+            args.core,
+            args.room,
+            robot=robot,
+            tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
+            source=Microphone(device=_device(args.input_device)),
+            sink=Speaker(device=_device(args.output_device)),
+            wake_word=wake_word,
+            vad=SileroVad(),
+            device_id=device_id,
+            enrollment=args.pairing_uri or args.pairing_code,
+            locale=args.lang,
+            updater=PypiUpdater(f"{DISTRIBUTION}[audio]", module="nestor_reachy") if args.managed else None,
+            sleep_after_s=args.sleep_after * 60,
+        )
+    except BaseException:  # a bad enrollment: the robot is let go (P3) before the program ends
+        if robot is not None:
+            await robot.close()
+        raise
     loop = asyncio.get_running_loop()
     running = cast(asyncio.Task[None], asyncio.current_task())
 
@@ -124,7 +132,7 @@ async def serve(args: argparse.Namespace) -> None:
         loop.add_signal_handler(number, handler)
     talking = asyncio.create_task(follow_stdin(satellite.satellite, talking=True)) if args.enter_to_talk else None
     try:
-        with _driving(args.daemon):  # from now on, `nestor-reachy stop` reaches it
+        with _driving(listing, args.daemon):  # from now on, `nestor-reachy stop` reaches it
             await satellite.run()
     finally:
         if talking is not None:
@@ -137,33 +145,31 @@ async def emergency_stop(daemon: str) -> tuple[int, bool]:
     """P4 from another terminal: the drivers of this daemon run by this user are told (SIGQUIT), so that none turns
     the motors on again, then the daemon turns them off, even under a driver that hangs. How many drivers were told,
     and whether the daemon cut the motors."""
-    daemon = _daemon_key(daemon)
-    told = 0
+    key, told = _daemon_key(daemon), 0
     with contextlib.suppress(OSError):  # whatever happens here, the daemon turns the motors off below
         for entry in _drivers().glob("*.pid"):
             with contextlib.suppress(OSError, ValueError):
-                if _drives(entry, daemon):
+                if _drives(entry, key):
                     os.kill(int(entry.stem), signal.SIGQUIT)
                     told += 1
     return told, await stop(daemon)
 
 
-def _drives(entry: Path, daemon: str) -> bool:
-    """Whether the driver listed in `entry` runs and drives `daemon`. A running driver holds its file locked: a free
-    lock is a driver gone without cleaning up, whose listing is cleared."""
+def _drives(entry: Path, key: str) -> bool:
+    """Whether the driver listed in `entry` runs and drives the daemon of `key`. A running driver holds its file
+    locked: a free lock is a driver gone without cleaning up, whose listing is cleared."""
     with entry.open() as file:
         try:
             fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
-            return file.read() == daemon
+            return file.read() == key
         entry.unlink()
         return False
 
 
 @contextlib.contextmanager
-def _driving(daemon: str) -> Generator[None]:
-    """This process drives `daemon` for as long as it runs: its pid file, locked while it lives."""
-    listing = _drivers()
+def _driving(listing: Path, daemon: str) -> Generator[None]:
+    """This process drives `daemon` for as long as it runs: its pid file in `listing`, locked while it lives."""
     entry, draft = listing / f"{os.getpid()}.pid", listing / f"{os.getpid()}.draft"
     with draft.open("w") as file:
         fcntl.flock(file, fcntl.LOCK_EX)  # locked before it is listed: never taken for a leftover
@@ -177,8 +183,9 @@ def _driving(daemon: str) -> Generator[None]:
 
 
 def _drivers() -> Path:
-    """Where this user's running drivers are listed, private to them."""
-    root = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"nestor-reachy-{os.getuid()}"
+    """Where this user's running drivers are listed, private to them: the temporary directory, which a service and a
+    login shell share (a service may have no `XDG_RUNTIME_DIR`)."""
+    root = Path(tempfile.gettempdir()) / f"nestor-reachy-{os.getuid()}"
     root.mkdir(mode=0o700, exist_ok=True)
     if root.stat().st_uid != os.getuid():  # in a shared /tmp, another user could list any of ours to be signalled
         raise PermissionError(f"{root} belongs to another user")
@@ -186,7 +193,10 @@ def _drivers() -> Path:
 
 
 def _daemon_key(daemon: str) -> str:
-    return daemon.rstrip("/")
+    """One spelling per daemon: `http://localhost:8000/` and `http://127.0.0.1:8000` are the same."""
+    url = urlsplit(daemon)
+    host = "127.0.0.1" if url.hostname in ("localhost", "::1") else url.hostname
+    return f"{url.scheme}://{host}:{url.port or 80}"
 
 
 def _device(value: str | None) -> int | str | None:

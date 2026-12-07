@@ -139,6 +139,7 @@ class Animator(Body):
                 else:
                     await self._robot.set_target(self.target())
                 await asyncio.sleep(1 / RATE_HZ)
+            logger.warning("Reachy Mini halted: its motors stay off until the driver starts again")
         except Exception as error:  # the body is optional: lose it, not the conversation
             logger.warning("Reachy Mini lost (%s): the satellite goes on without a body", error)
             self.lost = True
