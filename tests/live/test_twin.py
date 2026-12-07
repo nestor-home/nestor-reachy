@@ -116,7 +116,7 @@ async def test_asleep_for_a_while_the_twin_lies_down_then_rises_when_woken_and_a
         tilt, _, spread = await read(mini)
         assert tilt < 8 and spread > 0.8, "up again, antennas raised"
 
-        animator.halt()  # P4: the twin has no torque to cut, so it shows as no new target
+        robot.halt()  # P4: the twin has no torque to cut, so it shows as no new target
         animator.behavior(Behavior.SPEAKING)
         animator.expression(Expression.JOY, 1.0)
         later = await sample(mini, 2.0, animator, beat_every_s=0.3)

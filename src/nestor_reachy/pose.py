@@ -1,15 +1,14 @@
 """Reachy Mini's body language: where the head and antennas are at time `t`, as a pure function.
 
-Idle, the microphone's state shows: asleep, the head is lowered and the antennas hang still; awake, the head is
-up and the antennas raised; muted, the head turns aside, antennas folded, without a motion. Waking, whatever the
-attitude, the antennas flick up over `PERK_S`. Each attitude has its own motion (leaning in to listen, a wandering
-gaze while thinking, a sway while speaking), whatever the microphone; a speech beat is a short nod; an expression
-rises then fades back over `EXPRESSION_S`; identifying itself, it wiggles its antennas for `IDENTIFY_S`. Every pose
-is clamped to `LIMITS`.
+Idle, the microphone's state shows: asleep, the head is lowered and the antennas hang still; awake, the head is up and
+the antennas raised. Waking, whatever the attitude, the antennas flick up over `PERK_S`. Each attitude has its own
+motion (leaning in to listen, a wandering gaze while thinking, a sway while speaking), whatever the microphone; a speech
+beat is a short nod; an expression rises then fades back over `EXPRESSION_S`; identifying itself, it wiggles its
+antennas for `IDENTIFY_S`. Every pose is clamped to `LIMITS`.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from nestor_satellite import Behavior, Expression, Waking
 
@@ -81,29 +80,22 @@ def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> P
         reach = max(dt, 0.0) * speed
         return wanted if abs(wanted - now) <= reach else now + math.copysign(reach, wanted - now)
 
-    angle, z, antenna = speeds.angle_deg_s, speeds.z_mm_s, speeds.antenna_rad_s
-    return Pose(
-        step(current.roll, target.roll, angle),
-        step(current.pitch, target.pitch, angle),
-        step(current.yaw, target.yaw, angle),
-        step(current.z, target.z, z),
-        (
-            step(current.antennas[0], target.antennas[0], antenna),
-            step(current.antennas[1], target.antennas[1], antenna),
-        ),
-    )
+    roll, pitch, yaw, z, right, left = map(step, _axes(current), _axes(target), _per_axis(speeds))
+    return Pose(roll, pitch, yaw, z, (right, left))
 
 
 def travel_s(start: Pose, end: Pose, speeds: Speeds = SPEEDS) -> float:
     """How long going from `start` to `end` takes when no axis moves faster than `speeds`."""
-    return max(
-        abs(end.roll - start.roll) / speeds.angle_deg_s,
-        abs(end.pitch - start.pitch) / speeds.angle_deg_s,
-        abs(end.yaw - start.yaw) / speeds.angle_deg_s,
-        abs(end.z - start.z) / speeds.z_mm_s,
-        abs(end.antennas[0] - start.antennas[0]) / speeds.antenna_rad_s,
-        abs(end.antennas[1] - start.antennas[1]) / speeds.antenna_rad_s,
-    )
+    return max(abs(b - a) / speed for a, b, speed in zip(_axes(start), _axes(end), _per_axis(speeds), strict=True))
+
+
+def _axes(pose: Pose) -> tuple[float, ...]:
+    return (pose.roll, pose.pitch, pose.yaw, pose.z, *pose.antennas)
+
+
+def _per_axis(speeds: Speeds) -> tuple[float, ...]:
+    angle, z, antenna = speeds.angle_deg_s, speeds.z_mm_s, speeds.antenna_rad_s
+    return (angle, angle, angle, z, antenna, antenna)
 
 
 def pose(
@@ -126,15 +118,12 @@ def pose(
         current = Pose(roll=2 * sway, yaw=3 * sway, z=1, antennas=(-0.25 - 0.08 * sway, 0.25 - 0.08 * sway))
     elif waking is Waking.ASLEEP:
         current = Pose(pitch=12, z=-4 + 0.5 * math.sin(2 * math.pi * 0.15 * t), antennas=(0.4, -0.4))
-    elif waking is Waking.MUTED:
-        current = Pose(pitch=8, yaw=-12, z=-3, antennas=(0.9, -0.9))
     else:
         current = Pose(pitch=-4, z=3 + 1.5 * breath, antennas=(-0.5 - 0.03 * breath, 0.5 + 0.03 * breath))
 
     if woke_age is not None and 0 <= woke_age < PERK_S:  # just woken: the antennas flick up, whatever the attitude
         perk = 0.4 * math.sin(math.pi * woke_age / PERK_S)
-        current = Pose(current.roll, current.pitch, current.yaw, current.z,
-                       (current.antennas[0] - perk, current.antennas[1] + perk))  # fmt: skip
+        current = replace(current, antennas=(current.antennas[0] - perk, current.antennas[1] + perk))
 
     if beat_age is not None and beat_age < BEAT_S:
         nod = math.sin(math.pi * beat_age / BEAT_S)

@@ -5,7 +5,8 @@
   to rest in 2 s, in minimum jerk, before any animation.
 - P3. Closed (end of the program, a stop signal, a caught crash), the head lies down in the SDK's sleep pose in 2 s,
   then the motors are turned off: the robot is limp and can be handled.
-- P4. `halt` turns the motors off at once, with no motion; nothing turns them on again until the program restarts.
+- P4. `halt` turns the motors off at once, with no motion; nothing turns them on again until the program restarts,
+  not even a command that was in flight when it came.
 - P5. `rest` lays the head down and turns the motors off; the next target turns them on and raises the head (P1).
 - P6. `connect` drives a physical robot only with `motors=True`; the MuJoCo twin always, through the same policy.
 
@@ -17,7 +18,7 @@ import contextlib
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -57,7 +58,11 @@ class Robot(ABC):
 
 
 class SafeRobot:
-    """Whatever computed the pose, the motors never get a target beyond `limits` nor faster than `speeds`."""
+    """Whatever computed the pose, the motors never get a target beyond `limits` nor faster than `speeds`.
+
+    Every command goes through `_command`, one at a time: it is carried out to the end even when its caller is
+    cancelled (a motion half sent would leave the motors on), and once halted none is sent; one that was in flight
+    when the halt came is followed by the motors off again."""
 
     def __init__(
         self,
@@ -68,8 +73,11 @@ class SafeRobot:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._robot, self._limits, self._speeds, self._clock = robot, limits, speeds, clock
-        self._at: Pose | None = None  # the last target, while the motors are on
+        self._at: Pose | None = None  # the last target, while the motors hold it
         self._sent_at = 0.0
+        self._powered = False  # the motors may be on: asked to turn on, and not yet turned off
+        self._busy: asyncio.Future[None] | None = None  # the command in flight
+        self._halting: asyncio.Future[None] | None = None
         self.halted = False
 
     async def start(self) -> None:
@@ -78,51 +86,62 @@ class SafeRobot:
 
     async def set_target(self, pose: Pose) -> None:
         """P1; with the motors off (P5), they are turned on and the head rises first."""
-        if self.halted:
-            return
         if self._at is None:
             await self._power(MIN_JERK_PEAK * travel_s(SLEEP, REST, self._speeds))
-            if self._at is None:
-                return
+        if self._at is None:  # halted
+            return
         now = self._clock()
         step = toward(self._at, pose.clamped(self._limits), min(now - self._sent_at, STALL_S), self._speeds)
-        await self._robot.set_target(step)
-        self._at, self._sent_at = step, now
-        await self._settle()
+        if step == self._at or await self._command(lambda: self._robot.set_target(step)):
+            self._at, self._sent_at = step, now
 
     async def rest(self) -> None:
         """P3, P5: the head lies down in 2 s, then the motors are off."""
-        if self.halted or self._at is None:
-            return
         self._at = None
-        await self._robot.lie_down(SOFT_S)
-        await self._robot.torque(False)
-        await self._settle()
+        if not self._powered:
+            return
+        if await self._command(lambda: self._robot.lie_down(SOFT_S)) and await self._command(
+            lambda: self._robot.torque(False)
+        ):
+            self._powered = False
 
-    async def halt(self) -> None:
-        """P4: the motors off now, without a motion, for good."""
-        self.halted, self._at = True, None
-        await self._robot.torque(False)
+    def halt(self) -> None:
+        """P4: the motors off now, without a motion, for good. Latched at once: nothing is sent after this call."""
+        if not self.halted:
+            self.halted, self._at = True, None
+            self._halting = asyncio.ensure_future(self._robot.torque(False))
 
     async def close(self) -> None:
         """P3, then the connection released; a lost robot is released all the same."""
         with contextlib.suppress(Exception):
             await self.rest()
+        if self._halting is not None:
+            await asyncio.gather(self._halting, return_exceptions=True)
         await self._robot.close()
 
     async def _power(self, duration_s: float) -> None:
-        if self.halted:
-            return
-        await self._robot.torque(True)
-        await self._robot.goto(REST, duration_s)
-        self._at, self._sent_at = REST, self._clock()
-        await self._settle()
+        self._powered = True  # from the moment it is asked: a soft stop then turns them off, whatever came next
+        if await self._command(lambda: self._robot.torque(True)) and await self._command(
+            lambda: self._robot.goto(REST, duration_s)
+        ):
+            self._at, self._sent_at = REST, self._clock()
 
-    async def _settle(self) -> None:
-        """A halt that came during a motion wins once it is done: the motors go off again."""
+    async def _command(self, send: Callable[[], Awaitable[None]]) -> bool:
+        """Send one command after the one in flight, to its end; whether the robot still runs (not halted)."""
+        if self._busy is not None:
+            await asyncio.wait([self._busy])
         if self.halted:
-            self._at = None
-            await self._robot.torque(False)
+            return False
+        self._busy = asyncio.ensure_future(self._settled(send))
+        await asyncio.shield(self._busy)
+        return not self.halted
+
+    async def _settled(self, send: Callable[[], Awaitable[None]]) -> None:
+        try:
+            await send()
+        finally:
+            if self.halted:  # the halt came while this was being sent: it wins
+                await self._robot.torque(False)
 
 
 class ReachyMiniRobot(Robot):
@@ -132,7 +151,7 @@ class ReachyMiniRobot(Robot):
         self._mini = mini
 
     async def set_target(self, pose: Pose) -> None:
-        await asyncio.to_thread(self._mini.set_target, head=_head(pose), antennas=list(pose.antennas))
+        await asyncio.to_thread(lambda: self._mini.set_target(head=_head(pose), antennas=list(pose.antennas)))
 
     async def goto(self, pose: Pose, duration_s: float) -> None:
         await asyncio.to_thread(self._mini.goto_target, head=_head(pose), antennas=list(pose.antennas),

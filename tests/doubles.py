@@ -1,9 +1,11 @@
-"""A recording robot and a manual clock."""
+"""A recording robot, a manual clock, and an animator linked to the core."""
 
 import asyncio
 from typing import Any
 
-from nestor_reachy import Pose, Robot
+from nestor_satellite import Behavior
+
+from nestor_reachy import Animator, Pose, Robot, SafeRobot
 
 
 class RecordingRobot(Robot):
@@ -48,3 +50,11 @@ class Clock:
 
     def __call__(self) -> float:
         return self.now
+
+
+def linked(clock: Clock, behavior: Behavior = Behavior.IDLE) -> Animator:
+    """An animator over a recording robot, linked to a core that just spoke, showing `behavior`."""
+    animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
+    animator.connected(True)
+    animator.behavior(behavior)
+    return animator

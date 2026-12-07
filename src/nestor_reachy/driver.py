@@ -4,7 +4,7 @@ Without a robot (no twin running), it is still a voice satellite: it then declar
 capabilities follow from the microphone and the speaker it is given; it has no screen, so no text. Its microphone
 goes to the core only once woken, by its `wake_word` heard on the device or by `satellite.wake()`; its `vad` tells
 the core when people speak in the room while it sleeps, without sending a sound. The body shows it: head lowered
-asleep, raised with antennas perked the moment it wakes, turned aside when muted.
+asleep, raised with antennas perked the moment it wakes.
 
 Reachy has a speaker and no screen: it is paired with an enrollment code (a pairing URI given in its
 configuration, `NESTOR_PAIRING_URI` by default), or by typing in Nestor the device code it says on its
@@ -73,6 +73,7 @@ class ReachySatellite:
         """`core` may be `None` when a pairing URI says where it is; `enrollment` is a pairing URI or an
         enrollment code (by default `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ`). Asleep for
         `sleep_after_s`, the robot lies down and turns its motors off."""
+        self._robot = robot
         self.animator = Animator(robot, sleep_after_s=sleep_after_s) if robot is not None else None
         self.satellite = Satellite(
             core,
@@ -92,8 +93,8 @@ class ReachySatellite:
 
     def halt(self) -> None:
         """Emergency stop (P4): the motors off at once, until the program starts again; it still speaks and listens."""
-        if self.animator is not None:
-            self.animator.halt()
+        if self._robot is not None:
+            self._robot.halt()
 
     async def run(self) -> None:
         if self.animator is not None:

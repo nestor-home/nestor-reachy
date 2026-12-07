@@ -2,12 +2,12 @@
 
 Safety never depends on the network: the animation loop runs locally and rests the robot when the
 link to the core is down, or when nothing has been heard from it (intent or audio) for
-`watchdog_s`: a frozen core cannot leave the head mid-gesture. It shows where the microphone stands: asleep, woken
-(at once, while the microphone already goes to the core: the motion never delays it), or muted. Asked to identify
+`watchdog_s`: a frozen core cannot leave the head mid-gesture. It shows where the microphone stands: asleep or woken
+(at once, while the microphone already goes to the core: the motion never delays it). Asked to identify
 itself, it wiggles its antennas for a moment, even at rest (while it waits to be paired, the link is not up yet).
 
-The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
-closed (P3), an emergency stop on `halt` (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
+The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when closed
+(P3), nothing more once the robot is halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
 motors off (P5); whatever comes next turns them on again and raises the head.
 """
 
@@ -49,7 +49,6 @@ class Animator(Body):
         self._identify_at: float | None = None
         self._linked = False
         self._loop: asyncio.Task[None] | None = None
-        self._halting: asyncio.Future[None] | None = None
         self.lost = False
 
     # Intents, from the network loop: they only update the state.
@@ -74,10 +73,6 @@ class Animator(Body):
 
     def heartbeat(self) -> None:
         self._heard_at = self._clock()
-
-    def halt(self) -> None:
-        """P4: the motors off at once, for as long as the program runs."""
-        self._halting = asyncio.ensure_future(self._robot.halt())
 
     def connected(self, up: bool) -> None:
         self._linked = up
@@ -130,14 +125,12 @@ class Animator(Body):
             self._loop.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._loop
-        if self._halting is not None:
-            await asyncio.gather(self._halting, return_exceptions=True)
         await self._robot.close()
 
     async def _animate(self) -> None:
         try:
             await self._robot.start()
-            while True:
+            while not self._robot.halted:  # P4: nothing moves again
                 if self.dormant():
                     await self._robot.rest()
                 else:

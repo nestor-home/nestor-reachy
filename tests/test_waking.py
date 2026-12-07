@@ -1,18 +1,10 @@
-"""The body shows where the microphone stands: asleep, woken, muted."""
+"""The body shows where the microphone stands: asleep or woken."""
 
-from pathlib import Path
+from nestor_satellite import Behavior, Waking
 
-from nestor_satellite import Behavior, SilenceSource, Waking
+from nestor_reachy import pose
 
-from nestor_reachy import Animator, ReachySatellite, SafeRobot, pose
-
-from .doubles import Clock, RecordingRobot
-
-
-def linked(clock: Clock) -> Animator:
-    animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
-    animator.connected(True)
-    return animator
+from .doubles import Clock, linked
 
 
 def test_it_lifts_its_head_the_moment_it_wakes_and_lowers_it_when_put_back_to_sleep() -> None:
@@ -36,18 +28,4 @@ def test_put_to_sleep_it_stops_listening_but_a_voice_goes_on_speaking() -> None:
     assert animator.target() == pose(Behavior.IDLE, clock.now, waking=Waking.ASLEEP)
 
     animator.behavior(Behavior.SPEAKING)
-    animator.waking(Waking.MUTED)
-    assert animator.target() == pose(Behavior.SPEAKING, clock.now, waking=Waking.MUTED)
-
-
-def test_muting_the_satellite_shows_on_the_robot(tmp_path: Path) -> None:
-    robot = SafeRobot(RecordingRobot())
-    reachy = ReachySatellite("http://nestor.local:8471", "salon", robot=robot, tokens=tmp_path / "t.json",
-                             source=SilenceSource(), environ={})  # fmt: skip
-    assert reachy.animator is not None
-    reachy.animator.connected(True)
-    reachy.satellite.mute()
-    assert reachy.animator.target() == pose(Behavior.IDLE, 0.0, waking=Waking.MUTED), "a still pose, at any time"
-    reachy.satellite.unmute()
-    asleep = reachy.animator.target()
-    assert asleep.pitch > 8 and asleep.antennas == pose(Behavior.IDLE, 0.0, waking=Waking.ASLEEP).antennas
+    assert animator.target() == pose(Behavior.SPEAKING, clock.now, waking=Waking.ASLEEP)

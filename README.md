@@ -26,17 +26,14 @@ once it has answered.
 | Asleep | head lowered, antennas down and still |
 | Woken | head up and antennas flicking up at once, while the microphone already goes to Nestor |
 | Listening, thinking, speaking | as Nestor says, asleep or awake (Nestor can speak to a sleeping robot) |
-| Muted | head turned aside, antennas folded, no motion: nothing wakes it |
 
 ```bash
 nestor-reachy run --room salon --wake-word okay_nabu --wake-threshold 0.8   # hey_jarvis by default
 nestor-reachy run --room bureau --enter-to-talk   # also an empty line wakes it, another cuts it off
-nestor-reachy run --room salon --muted            # SIGUSR1 mutes it, SIGUSR2 unmutes it
 ```
 
 `--wake-word` takes a built-in model (`hey_jarvis`, `okay_nabu`, `hey_mycroft`, `alexa`) or the path
-to a microWakeWord JSON file. Mute from a service manager with `systemctl kill -s USR1 <unit>` or
-`pkill -USR1 -f nestor-reachy`. The Reachy Mini has no button of its own to wake or mute it.
+to a microWakeWord JSON file. The Reachy Mini has no button of its own to wake it.
 
 ## On the Reachy Mini
 

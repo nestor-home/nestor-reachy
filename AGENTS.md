@@ -25,7 +25,7 @@ src/nestor_reachy/
 ├── animator.py   the satellite's Body: latest intents and waking state, identify, 30 Hz loop, watchdog → rest
 ├── robot.py      Robot port, SafeRobot (clamps every target), the Reachy Mini adapter, connect_twin
 ├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite + animator
-└── cli.py        nestor-reachy run (pairing, wake word, enter-to-talk, mute signals, audio devices) | twin
+└── cli.py        nestor-reachy run (pairing, wake word, enter-to-talk, emergency stop, audio devices) | twin
 tests/            pose and safety units, conformance with the robot mocked, live/ against the twin
 ```
 

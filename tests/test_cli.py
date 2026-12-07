@@ -22,6 +22,7 @@ from nestor_satellite import (
 from nestor_satellite.detectors import MicroWakeWord
 
 from nestor_reachy import ReachySatellite, SafeRobot, cli
+from nestor_reachy.robot import SOFT_S
 
 from .doubles import RecordingRobot
 
@@ -181,22 +182,6 @@ def test_its_word_and_threshold_are_set_on_its_command(monkeypatch: pytest.Monke
         cli.main(["run", "--core", "http://h:8471", "--room", "salon", "--wake-word", "hey_nestor"])
 
 
-async def test_signals_mute_and_unmute_it_and_it_can_start_muted(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[Waking] = []
-
-    async def signalled(reachy: ReachySatellite) -> None:
-        seen.append(reachy.satellite.waking)
-        os.kill(os.getpid(), signal.SIGUSR2)
-        await asyncio.sleep(0.05)
-        seen.append(reachy.satellite.waking)
-        os.kill(os.getpid(), signal.SIGUSR1)
-        await asyncio.sleep(0.05)
-        seen.append(reachy.satellite.waking)
-
-    await serve_until(monkeypatch, ["--muted"], signalled)
-    assert seen == [Waking.MUTED, Waking.ASLEEP, Waking.MUTED]
-
-
 async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -244,7 +229,7 @@ async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypa
     os.kill(os.getpid(), signal.SIGTERM)
     with pytest.raises(asyncio.CancelledError):
         await serving
-    assert motors.events[-2:] == [("lie down", 2.0), ("torque", False)] and motors.closed, "a soft stop"
+    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)] and motors.closed, "a soft stop"
 
     motors = RecordingRobot()
     body(monkeypatch, motors)
@@ -259,7 +244,7 @@ async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(monkeypa
     serving.cancel()
     with pytest.raises(asyncio.CancelledError):
         await serving
-    assert motors.events[-1] == ("torque", False) and ("lie down", 2.0) not in motors.events, "never moved again"
+    assert motors.events[-1] == ("torque", False) and ("lie down", SOFT_S) not in motors.events, "never moved again"
 
 
 def test_stop_cuts_the_motors_through_the_daemon_and_tells_every_driver(monkeypatch: pytest.MonkeyPatch) -> None:

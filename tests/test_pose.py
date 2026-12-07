@@ -30,13 +30,6 @@ def test_waking_flicks_the_antennas_up_whatever_the_attitude_then_settles() -> N
         assert pose(behavior, 1.0, waking=Waking.AWAKE, woke_age=PERK_S) == settled
 
 
-def test_muted_it_holds_a_still_pose_of_its_own() -> None:
-    muted = {pose(Behavior.IDLE, t / 10, waking=Waking.MUTED) for t in range(100)}
-    assert len(muted) == 1, "not a single motion"
-    others = {pose(Behavior.IDLE, 0.0, waking=w) for w in (Waking.ASLEEP, Waking.AWAKE)}
-    assert not muted & others
-
-
 def test_an_attitude_shows_whatever_the_microphone_and_speaking_nods_on_each_word() -> None:
     for behavior in (Behavior.LISTENING, Behavior.THINKING, Behavior.SPEAKING):
         assert len({pose(behavior, 1.0, waking=w) for w in Waking}) == 1, "Nestor speaks to a sleeping robot too"

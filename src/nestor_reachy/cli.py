@@ -6,13 +6,11 @@
     nestor-reachy run --room salon --motors --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
     nestor-reachy stop                       # emergency stop: the motors off at once
 
-Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or
-`NESTOR_PAIRING_URI`), or type in Nestor the code it says on its speaker (and logs). Its microphone goes to
-Nestor only once woken: by its word ("hey jarvis" unless `--wake-word` says otherwise), heard on the device, or
-by Enter with `--enter-to-talk` (an empty line wakes it, another cuts it off). `--muted` starts it muted;
-SIGUSR1 mutes it, SIGUSR2 unmutes it. The voice goes through the machine's default microphone and speaker
-(`audio` extra), or the PortAudio devices named by `--input-device` and `--output-device` (the robot's own:
-"Reachy Mini Audio").
+Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or
+type in Nestor the code it says on its speaker (and logs). Its microphone goes to Nestor only once woken: by its word
+("hey jarvis" unless `--wake-word` says otherwise), heard on the device, or by Enter with `--enter-to-talk` (an empty
+line wakes it, another cuts it off). The voice goes through the machine's default microphone and speaker (`audio`
+extra), or the PortAudio devices named by `--input-device` and `--output-device` (the robot's own: "Reachy Mini Audio").
 
 The twin always moves; a physical robot's motors move only with `--motors`, under the safety policy of
 `nestor_reachy.robot` (bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep).
@@ -72,7 +70,6 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument(
         "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
     )
-    run.add_argument("--muted", action="store_true", help="start muted (SIGUSR1 mutes, SIGUSR2 unmutes)")
     run.add_argument("--input-device", help="PortAudio input device, name or index (default: the system's)")
     run.add_argument("--output-device", help="PortAudio output device, name or index (default: the system's)")
     run.add_argument(
@@ -110,13 +107,9 @@ async def serve(args: argparse.Namespace) -> None:
         updater=PypiUpdater(f"{DISTRIBUTION}[audio]", module="nestor_reachy") if args.managed else None,
         sleep_after_s=args.sleep_after * 60,
     )
-    if args.muted:
-        satellite.satellite.mute()
     loop = asyncio.get_running_loop()
     running = cast(asyncio.Task[None], asyncio.current_task())
     handlers = {
-        signal.SIGUSR1: satellite.satellite.mute,
-        signal.SIGUSR2: satellite.satellite.unmute,
         signal.SIGQUIT: satellite.halt,  # P4: the motors off at once
         signal.SIGTERM: running.cancel,  # P3: a soft stop on the way out
     }
