@@ -36,7 +36,7 @@ from typing import cast
 from urllib.parse import urlsplit
 
 from nestor_satellite import InvalidEnrollment, PairingFailed
-from nestor_satellite.cli import follow_stdin
+from nestor_satellite import cli as sdk
 
 from nestor_reachy.driver import DISTRIBUTION, ReachySatellite
 from nestor_reachy.robot import DAEMON, connect, stop
@@ -63,18 +63,7 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--sleep-after", type=float, default=5.0, help="minutes asleep before the motors go off (default: 5)"
     )
     run.add_argument("--token-file", help="where the token is kept (default: ~/.config/nestor-reachy/<id>.json)")
-    run.add_argument(
-        "--wake-word",
-        default="hey_jarvis",
-        help="wake on this word, heard on the device: hey_jarvis (default), okay_nabu, hey_mycroft, alexa, or a "
-        "microWakeWord JSON file",
-    )
-    run.add_argument("--wake-threshold", type=float, help="how sure of the word, from 0 to 1 (default: the model's)")
-    run.add_argument(
-        "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
-    )
-    run.add_argument("--input-device", help="PortAudio input device, name or index (default: the system's)")
-    run.add_argument("--output-device", help="PortAudio output device, name or index (default: the system's)")
+    sdk.add_audio_arguments(run, wake_word="hey_jarvis")
     run.add_argument(
         "--managed", action="store_true", help="a person can update it from Nestor (from PyPI, into this environment)"
     )
@@ -87,12 +76,10 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 async def serve(args: argparse.Namespace) -> None:
-    from nestor_satellite.detectors import MicroWakeWord, SileroVad
-    from nestor_satellite.devices import Microphone, Speaker
     from nestor_satellite.pypi import PypiUpdater
 
     # What can fail without the robot fails before connecting to it.
-    wake_word = MicroWakeWord(args.wake_word, threshold=args.wake_threshold)
+    audio = sdk.audio_options(args)
     listing = _drivers()
     device_id = args.id or f"reachy-{args.room}"
 
@@ -103,15 +90,12 @@ async def serve(args: argparse.Namespace) -> None:
             args.room,
             robot=robot,
             tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
-            source=Microphone(device=_device(args.input_device)),
-            sink=Speaker(device=_device(args.output_device)),
-            wake_word=wake_word,
-            vad=SileroVad(),
             device_id=device_id,
             enrollment=args.pairing_uri or args.pairing_code,
             locale=args.lang,
             updater=PypiUpdater(f"{DISTRIBUTION}[audio]", module="nestor_reachy") if args.managed else None,
             sleep_after_s=args.sleep_after * 60,
+            **audio,
         )
     except BaseException:  # a bad enrollment: the robot is let go (P3) before the program ends
         if robot is not None:
@@ -130,13 +114,10 @@ async def serve(args: argparse.Namespace) -> None:
     handlers = {signal.SIGQUIT: satellite.halt, signal.SIGTERM: leave, signal.SIGINT: leave}
     for number, handler in handlers.items():
         loop.add_signal_handler(number, handler)
-    talking = asyncio.create_task(follow_stdin(satellite.satellite, talking=True)) if args.enter_to_talk else None
     try:
         with _driving(listing, args.daemon):  # from now on, `nestor-reachy stop` reaches it
-            await satellite.run()
+            await sdk.serve(satellite.satellite, talking=args.enter_to_talk, run=satellite.run())
     finally:
-        if talking is not None:
-            talking.cancel()
         for number in handlers:
             loop.remove_signal_handler(number)
 
@@ -199,10 +180,6 @@ def _daemon_key(daemon: str) -> str:
     return f"{url.scheme}://{host}:{url.port or 80}"
 
 
-def _device(value: str | None) -> int | str | None:
-    return int(value) if value is not None and value.isdigit() else value
-
-
 def twin(headless: bool) -> None:
     """Replace this process with the Reachy Mini daemon in simulation, on the default port. Its window
     needs MuJoCo's `mjpython` on macOS; headless, the plain interpreter is enough."""
@@ -233,7 +210,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
         try:
             asyncio.run(serve(args))
-        except (InvalidEnrollment, ValueError) as error:  # ValueError: also an unknown wake word
+        except (InvalidEnrollment, ValueError, RuntimeError) as error:  # also an unknown wake word, a missing extra
             sys.exit(f"nestor-reachy: {error}")
         except PairingFailed:
             sys.exit(1)  # already said why, in the log
