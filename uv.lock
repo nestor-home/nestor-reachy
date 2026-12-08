@@ -202,15 +202,15 @@ wheels = [
 
 [[package]]
 name = "aioice"
-version = "0.10.2"
+version = "0.15.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dnspython" },
     { name = "ifaddr" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/67/04/df7286233f468e19e9bedff023b6b246182f0b2ccb04ceeb69b2994021c6/aioice-0.10.2.tar.gz", hash = "sha256:bf236c6829ee33c8e540535d31cd5a066b531cb56de2be94c46be76d68b1a806", size = 44307, upload-time = "2025-11-28T15:56:48.836Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/6f/84961dbeecaed4f298c762556748303da302b5823dc3cdcf2434ba88c6f5/aioice-0.15.1.tar.gz", hash = "sha256:c585e0cfa66646a617153d5f111814a4ec47dfbe1ccfa4d7c1f6158866dee78f", size = 72498, upload-time = "2026-11-25T09:30:21.579Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/e3/0d23b1f930c17d371ce1ec36ee529f22fd19ebc2a07fe3418e3d1d884ce2/aioice-0.10.2-py3-none-any.whl", hash = "sha256:14911c15ab12d096dd14d372ebb4aecbb7420b52c9b76fdfcf54375dec17fcbf", size = 24875, upload-time = "2025-11-28T15:56:47.847Z" },
+    { url = "https://files.pythonhosted.org/packages/af/37/66a9f0298c5e4012bc5f71ef05b541d3d33eed76999db4e78fc7507f5282/aioice-0.15.1-py3-none-any.whl", hash = "sha256:f1830fde71051f2cd91405c8a306a263be55967c65da248495380f53c56aca55", size = 31023, upload-time = "2026-11-25T09:30:20.337Z" },
 ]
 
 [[package]]
@@ -224,7 +224,7 @@ wheels = [
 
 [[package]]
 name = "aiortc"
-version = "1.15.0"
+version = "1.17.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioice" },
@@ -235,9 +235,9 @@ dependencies = [
     { name = "pylibsrtp" },
     { name = "pyopenssl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2d/42/af1e5755f4cdeb5926ef4aee4bd99d2fbc04b497dfe09f036d359219993e/aiortc-1.15.0.tar.gz", hash = "sha256:ee6c0757ca070cf6d6bee441936d6ede24eef51211bbff6653409c540f72e625", size = 1182039, upload-time = "2026-07-13T19:26:43.314Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/82/6512e0b6ebc407baa12b530e1862e50bd0929d4f6c5129d557e74d71720c/aiortc-1.17.2.tar.gz", hash = "sha256:f452e235c49acb3dceaf264d58a6076699221dbcf973764ec180d527f3843291", size = 1238291, upload-time = "2026-12-02T21:38:48.331Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0c/5f/8435ba02c9278b6cec6f168db92e1d3280dd3af8f2225e20dc7c3be5ab22/aiortc-1.15.0-py3-none-any.whl", hash = "sha256:4e1e54bff31a9c2cb654c7b7edc068085a7df53365e5df24a5cb24168e3f95f7", size = 93678, upload-time = "2026-07-13T19:26:42.241Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/ce/81b222c2cac297c72baa448c51ed1e4a44c9523f4d1080e0e212c67e5eba/aiortc-1.17.2-py3-none-any.whl", hash = "sha256:905a300c98cd03b3f4c3996c8f00a1c0311df552a060a3caf08b87f935ecaa22", size = 111855, upload-time = "2026-12-02T21:38:46.631Z" },
 ]
 
 [[package]]
@@ -1982,7 +1982,7 @@ wheels = [
 
 [[package]]
 name = "nestor-home"
-version = "0.19.0"
+version = "0.19.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioimaplib" },
@@ -2001,13 +2001,14 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/f8/40340a7ce1e8d6735ee3f122c4e09b38a371933b2c39a9c54c6d93930295/nestor_home-0.19.0.tar.gz", hash = "sha256:789a76ef3ab340a3e948622916f910276c4c820b80f057744143b632f10b4fb9", size = 2169280, upload-time = "2026-11-30T09:09:18.864Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/e7/abc9c723536c279df3d0accb4e3282da8779c239e601a352a85644c7580b/nestor_home-0.19.1.tar.gz", hash = "sha256:3243124428f8ad19000af5631a8f3de15d597926d8ba6ed1301a11a986e7e610", size = 2187859, upload-time = "2026-12-08T08:38:09.975Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b2/b9/905cc1553ed70753837c187b81533c3a459bc5fde915924ef8ff8c6ddb51/nestor_home-0.19.0-py3-none-any.whl", hash = "sha256:86b48fa08754358f3f72f761f515e431f22b8e3a7f571c66804b705a03d6d91b", size = 2531414, upload-time = "2026-11-30T09:09:17.44Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/eb/21c0ee4d992602d4640372d077b3e0c88ef397146ea25572d82bafc18362/nestor_home-0.19.1-py3-none-any.whl", hash = "sha256:1c4e73eb286cc35b86a48a995214d5e6566919ecac645a13c81a7e7b28bc30f3", size = 2551910, upload-time = "2026-12-08T08:38:08.815Z" },
 ]
 
 [package.optional-dependencies]
 voice = [
+    { name = "aiortc" },
     { name = "pipecat-ai", extra = ["webrtc"], marker = "extra == 'group-13-nestor-reachy-dev'" },
 ]
 
@@ -2057,7 +2058,7 @@ provides-extras = ["reachy", "audio"]
 [package.metadata.requires-dev]
 dev = [
     { name = "lefthook", specifier = "==2.3.2" },
-    { name = "nestor-home", extras = ["voice"], specifier = "==0.19.0" },
+    { name = "nestor-home", extras = ["voice"], specifier = "==0.19.1" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.5.0" },
     { name = "pytest-cov", specifier = "==7.1.0" },
