@@ -13,7 +13,7 @@ authors = [{ name = "Mathis Lambert" }]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
-    "nestor-satellite[voice]>=0.7,<0.8",
+    "nestor-satellite[voice,wake]>=0.7,<0.8",
 ]
 keywords = ["nestor", "satellite", "reachy mini", "robotics"]
 classifiers = [
@@ -28,9 +28,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# The Reachy Mini SDK and its MuJoCo simulation (the twin). Version pinned: the driver relies on its API.
-reachy = ["reachy-mini[mujoco]==1.15.1"]
-# This machine's microphone and speaker (the twin has no audio of its own).
+# The Reachy Mini SDK. Version pinned: the driver relies on its API.
+reachy = ["reachy-mini==1.15.1"]
+# The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 
 [project.scripts]
@@ -53,7 +53,7 @@ dev = [
     "pytest-randomly==5.1.0",
     "lefthook==2.3.2",
 ]
-# Against the MuJoCo twin: `uv run --no-dev --group live --extra reachy pytest -m live`.
+# Against a running daemon (robot or simulator): `uv run --no-dev --group live --extra reachy pytest -m live`.
 live = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
@@ -63,7 +63,7 @@ live = [
 [tool.uv]
 # reachy-mini pins websockets < 16, the server needs >= 17: they never share an environment.
 conflicts = [[{ extra = "reachy" }, { group = "dev" }]]
-# The latest GStreamer plugin wheels (pulled by reachy-mini) skip CPython 3.12; 1.28.7 has them (as in the POC).
+# The latest GStreamer plugin wheels (pulled by reachy-mini) skip CPython 3.12 on macOS and Windows; 1.28.7 has them.
 constraint-dependencies = [
     "gstreamer-plugins==1.28.7",
     "gstreamer-plugins-gpl==1.28.7",
@@ -91,7 +91,7 @@ module-name = "nestor_reachy"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib", "--cov=nestor_reachy", "--cov-report=term-missing:skip-covered", "-m", "not live"]
-markers = ["live: drives the MuJoCo twin (daemon running); run with `pytest -m live`"]
+markers = ["live: drives the robot behind a running daemon (or its simulator); run with `pytest -m live`"]
 
 [tool.coverage.run]
 branch = true

@@ -1,16 +1,38 @@
-from nestor_satellite import Behavior, Expression
+from nestor_satellite import Behavior, Expression, Waking
 
 from nestor_reachy import LIMITS, REST, Limits, Pose, pose
-from nestor_reachy.pose import BEAT_S, EXPRESSION_S, IDENTIFY_S, identify
+from nestor_reachy.pose import BEAT_S, EXPRESSION_S, IDENTIFY_S, PERK_S, identify
 
 
 def spread(p: Pose) -> float:
     return p.antennas[1] - p.antennas[0]
 
 
-def test_idle_is_calm_and_speaking_nods_on_each_word() -> None:
-    idle = [pose(Behavior.IDLE, t / 10) for t in range(100)]
-    assert max(abs(p.pitch) + abs(p.roll) for p in idle) < 1
+def test_asleep_the_head_hangs_low_and_the_antennas_stay_down_and_still() -> None:
+    asleep = [pose(Behavior.IDLE, t / 10, waking=Waking.ASLEEP) for t in range(100)]
+    assert min(p.pitch for p in asleep) > 8 and max(p.z for p in asleep) < 0, "head lowered"
+    assert {p.antennas for p in asleep} == {asleep[0].antennas} and spread(asleep[0]) < 0, "antennas down, still"
+
+
+def test_awake_the_head_is_up_and_the_antennas_raised() -> None:
+    awake = [pose(Behavior.IDLE, t / 10, waking=Waking.AWAKE) for t in range(100)]
+    asleep = pose(Behavior.IDLE, 0.0, waking=Waking.ASLEEP)
+    assert all(p.pitch < 0 and spread(p) > 0.8 for p in awake)
+    assert min(p.z for p in awake) > asleep.z + 3
+
+
+def test_waking_flicks_the_antennas_up_whatever_the_attitude_then_settles() -> None:
+    for behavior in (Behavior.IDLE, Behavior.LISTENING):
+        settled = pose(behavior, 1.0, waking=Waking.AWAKE)
+        flick = pose(behavior, 1.0, waking=Waking.AWAKE, woke_age=PERK_S / 2)
+        assert spread(flick) > spread(settled) + 0.6
+        assert (flick.roll, flick.pitch, flick.yaw, flick.z) == (settled.roll, settled.pitch, settled.yaw, settled.z)
+        assert pose(behavior, 1.0, waking=Waking.AWAKE, woke_age=PERK_S) == settled
+
+
+def test_an_attitude_shows_whatever_the_microphone_and_speaking_nods_on_each_word() -> None:
+    for behavior in (Behavior.LISTENING, Behavior.THINKING, Behavior.SPEAKING):
+        assert len({pose(behavior, 1.0, waking=w) for w in Waking}) == 1, "Nestor speaks to a sleeping robot too"
 
     calm = pose(Behavior.SPEAKING, 1.0)
     nod = pose(Behavior.SPEAKING, 1.0, beat_age=BEAT_S / 2)
@@ -20,7 +42,7 @@ def test_idle_is_calm_and_speaking_nods_on_each_word() -> None:
 
 def test_listening_leans_in_and_thinking_looks_away() -> None:
     listening, thinking = pose(Behavior.LISTENING, 1.0), pose(Behavior.THINKING, 1.0)
-    assert listening.pitch < 0 and spread(listening) > spread(pose(Behavior.IDLE, 1.0))
+    assert listening.pitch < 0 and spread(listening) > spread(pose(Behavior.IDLE, 1.0, waking=Waking.ASLEEP))
     assert thinking.roll > 5
 
 
@@ -39,11 +61,13 @@ def test_each_expression_has_its_own_gesture() -> None:
 
 def test_no_combination_leaves_the_motion_limits() -> None:
     for behavior in Behavior:
-        for expression in [None, *Expression]:
-            for i in range(40):
-                p = pose(behavior, i * 0.37, expression=expression, expression_age=i * 0.04, beat_age=(i % 10) * 0.03)
-                assert max(abs(p.roll), abs(p.pitch), abs(p.yaw)) <= LIMITS.angle_deg
-                assert abs(p.z) <= LIMITS.z_mm and all(abs(a) <= LIMITS.antenna_rad for a in p.antennas)
+        for waking in Waking:
+            for expression in [None, *Expression]:
+                for i in range(40):
+                    p = pose(behavior, i * 0.37, waking=waking, woke_age=i * 0.02, expression=expression,
+                             expression_age=i * 0.04, beat_age=(i % 10) * 0.03)  # fmt: skip
+                    assert max(abs(p.roll), abs(p.pitch), abs(p.yaw)) <= LIMITS.angle_deg
+                    assert abs(p.z) <= LIMITS.z_mm and all(abs(a) <= LIMITS.antenna_rad for a in p.antennas)
 
 
 def test_clamping_holds_any_pose_within_limits_and_drops_nonsense() -> None:

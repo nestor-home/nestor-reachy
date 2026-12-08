@@ -1,20 +1,22 @@
 """Reachy Mini's body language: where the head and antennas are at time `t`, as a pure function.
 
-Each attitude has its own motion (breathing at rest, leaning in to listen, a wandering gaze while
-thinking, a sway while speaking); a speech beat is a short nod; an expression rises then fades back
-over `EXPRESSION_S`; identifying itself, it wiggles its antennas for `IDENTIFY_S`. Every pose is
-clamped to `LIMITS`.
+Idle, the microphone's state shows: asleep, the head is lowered and the antennas hang still; awake, the head is up and
+the antennas raised. Waking, whatever the attitude, the antennas flick up over `PERK_S`. Each attitude has its own
+motion (leaning in to listen, a wandering gaze while thinking, a sway while speaking), whatever the microphone; a speech
+beat is a short nod; an expression rises then fades back over `EXPRESSION_S`; identifying itself, it wiggles its
+antennas for `IDENTIFY_S`. Every pose is clamped to `LIMITS`.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from nestor_satellite import Behavior, Expression
+from nestor_satellite import Behavior, Expression, Waking
 
 RATE_HZ = 30
 EXPRESSION_S = 1.6  # how long an expression lasts before the attitude takes over again
 BEAT_S = 0.25  # how long a speech accent lasts
 IDENTIFY_S = 2.0  # how long it wiggles its antennas when asked to make itself noticed
+PERK_S = 0.4  # how long its antennas flick up when it wakes
 REST_ANTENNAS = (-0.17, 0.17)  # rad, [right, left]
 
 
@@ -53,12 +55,55 @@ class Pose:
 
 
 REST = Pose()
+# The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`) as far as a `Pose` says it: the head laid
+# on the body (and 21 mm back), antennas folded down. Outside `LIMITS`: only the SDK's own `goto` reaches it.
+SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
+
+
+@dataclass(frozen=True, slots=True)
+class Speeds:
+    """The fastest a target may move, per axis (P1). The SDK's own quickest gesture turns the head 20° in 0.2 s
+    (100°/s on average): these stay under it. Woken with its motors on, the head comes up in about 0.3 s."""
+
+    angle_deg_s: float = 60.0  # roll, pitch, yaw
+    z_mm_s: float = 30.0
+    antenna_rad_s: float = 4.0
+
+
+SPEEDS = Speeds()
+
+
+def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> Pose:
+    """The pose `dt` seconds on from `current`, moving to `target` in a straight line, no axis faster than `speeds`."""
+
+    def step(now: float, wanted: float, speed: float) -> float:
+        reach = max(dt, 0.0) * speed
+        return wanted if abs(wanted - now) <= reach else now + math.copysign(reach, wanted - now)
+
+    roll, pitch, yaw, z, right, left = map(step, _axes(current), _axes(target), _per_axis(speeds))
+    return Pose(roll, pitch, yaw, z, (right, left))
+
+
+def travel_s(start: Pose, end: Pose, speeds: Speeds = SPEEDS) -> float:
+    """How long going from `start` to `end` takes when no axis moves faster than `speeds`."""
+    return max(abs(b - a) / speed for a, b, speed in zip(_axes(start), _axes(end), _per_axis(speeds), strict=True))
+
+
+def _axes(pose: Pose) -> tuple[float, ...]:
+    return (pose.roll, pose.pitch, pose.yaw, pose.z, *pose.antennas)
+
+
+def _per_axis(speeds: Speeds) -> tuple[float, ...]:
+    angle, z, antenna = speeds.angle_deg_s, speeds.z_mm_s, speeds.antenna_rad_s
+    return (angle, angle, angle, z, antenna, antenna)
 
 
 def pose(
     behavior: Behavior,
     t: float,
     *,
+    waking: Waking = Waking.ASLEEP,  # a welcomed device is asleep (W1)
+    woke_age: float | None = None,
     expression: Expression | None = None,
     expression_age: float = 0.0,
     beat_age: float | None = None,
@@ -71,12 +116,18 @@ def pose(
     elif behavior is Behavior.SPEAKING:
         sway = math.sin(2 * math.pi * 0.6 * t)
         current = Pose(roll=2 * sway, yaw=3 * sway, z=1, antennas=(-0.25 - 0.08 * sway, 0.25 - 0.08 * sway))
+    elif waking is Waking.ASLEEP:
+        current = Pose(pitch=12, z=-4 + 0.5 * math.sin(2 * math.pi * 0.15 * t), antennas=(0.4, -0.4))
     else:
-        current = Pose(z=1.5 * breath, antennas=(REST_ANTENNAS[0] + 0.03 * breath, REST_ANTENNAS[1] - 0.03 * breath))
+        current = Pose(pitch=-4, z=3 + 1.5 * breath, antennas=(-0.5 - 0.03 * breath, 0.5 + 0.03 * breath))
+
+    if woke_age is not None and 0 <= woke_age < PERK_S:  # just woken: the antennas flick up, whatever the attitude
+        perk = 0.4 * math.sin(math.pi * woke_age / PERK_S)
+        current = replace(current, antennas=(current.antennas[0] - perk, current.antennas[1] + perk))
 
     if beat_age is not None and beat_age < BEAT_S:
         nod = math.sin(math.pi * beat_age / BEAT_S)
-        current = Pose(current.roll, current.pitch + 4 * nod, current.yaw, current.z, current.antennas)
+        current = replace(current, pitch=current.pitch + 4 * nod)
 
     if expression is not None and expression_age < EXPRESSION_S:
         weight = math.sin(math.pi * expression_age / EXPRESSION_S)  # rises, then fades back
@@ -90,8 +141,7 @@ def identify(current: Pose, age: float) -> Pose:
     if not 0 <= age < IDENTIFY_S:
         return current
     swing = 0.6 * math.sin(2 * math.pi * 3 * age)
-    antennas = (current.antennas[0] - swing, current.antennas[1] + swing)
-    return Pose(current.roll, current.pitch, current.yaw, current.z, antennas).clamped()
+    return replace(current, antennas=(current.antennas[0] - swing, current.antennas[1] + swing)).clamped()
 
 
 def _expression(expression: Expression, age: float) -> Pose:

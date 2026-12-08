@@ -2,12 +2,13 @@
 
 from nestor_reachy.animator import Animator
 from nestor_reachy.driver import ReachySatellite, manifest
-from nestor_reachy.pose import LIMITS, REST, Limits, Pose, pose
-from nestor_reachy.robot import ReachyMiniRobot, Robot, SafeRobot, connect_twin
+from nestor_reachy.pose import LIMITS, REST, SPEEDS, Limits, Pose, Speeds, pose
+from nestor_reachy.robot import ReachyMiniRobot, Robot, SafeRobot, connect
 
 __all__ = [
     "LIMITS",
     "REST",
+    "SPEEDS",
     "Animator",
     "Limits",
     "Pose",
@@ -15,7 +16,8 @@ __all__ = [
     "ReachySatellite",
     "Robot",
     "SafeRobot",
-    "connect_twin",
+    "Speeds",
+    "connect",
     "manifest",
     "pose",
 ]

@@ -2,16 +2,55 @@
 
 [Reachy Mini](https://www.pollen-robotics.com/reachy-mini/) as a satellite of
 [Nestor](https://github.com/nestor-home/nestor): the assistant speaks and listens through it, and
-its head and antennas follow the conversation: listening, thinking, speaking, nodding on each word,
-laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
+its head and antennas follow the conversation: asleep, woken, listening, thinking, speaking, nodding on
+each word, laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
 
-> **Status:** the MuJoCo twin only. A physical robot is refused until its safety policy is
-> validated on hardware; the robot's own microphone and speaker come later.
+It drives the robot through the Reachy Mini daemon (`--daemon`, `http://127.0.0.1:8000` by default:
+on a Reachy Mini Wireless, run it on the robot). Without a daemon it is a voice satellite, without a body.
 
 ```bash
 pip install "nestor-reachy[reachy,audio]"
-nestor-reachy twin --headless &                               # the simulated robot
 nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
+```
+
+No robot at hand: the SDK's simulator serves the same API, and the driver cannot tell them apart.
+
+```bash
+pip install "reachy-mini[mujoco]"
+reachy-mini-daemon --sim --headless &
+```
+
+## Waking
+
+The microphone goes to Nestor only once the robot is woken; asleep, it sends silence. It wakes on
+"hey jarvis", heard on the device (microWakeWord, Apache-2.0), and its voice activity (Silero VAD)
+tells Nestor when people speak in the room without sending a sound. Nestor puts it back to sleep
+once it has answered.
+
+| State | The robot |
+|---|---|
+| Asleep | head lowered, antennas down and still |
+| Woken | head up and antennas flicking up at once, while the microphone already goes to Nestor |
+| Listening, thinking, speaking | as Nestor says, asleep or awake (Nestor can speak to a sleeping robot) |
+
+```bash
+nestor-reachy run --room salon --wake-word okay_nabu --wake-threshold 0.8   # hey_jarvis by default
+nestor-reachy run --room bureau --enter-to-talk   # also an empty line wakes it, another cuts it off
+```
+
+`--wake-word` takes a built-in model (`hey_jarvis`, `okay_nabu`, `hey_mycroft`, `alexa`) or the path
+to a microWakeWord JSON file. The Reachy Mini has no button of its own to wake it.
+
+## On the Reachy Mini
+
+The robot's microphone array and speaker are one USB sound card, **Reachy Mini Audio**: on the Lite,
+it appears on the computer the robot is plugged into; on the Wireless, on its own Raspberry Pi, where
+the Reachy SDK shares it through ALSA (`~/.asoundrc`: `reachymini_audio_src`, `reachymini_audio_sink`).
+The driver uses the system's default devices unless told otherwise: list them, then name the robot's.
+
+```bash
+python -m sounddevice                                         # the PortAudio devices, by index and name
+nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio" -v
 ```
 
 ## Pairing
@@ -36,8 +75,33 @@ With `--managed`, a person can update the robot from the admin. It installs the 
 from PyPI into the environment it runs from, then starts again with the same command. Run it under a
 service manager all the same.
 
-Safety lives on the device: every target is clamped to the motion limits, and the robot returns to
-rest when the link to the core drops or nothing is heard from it for two seconds.
+## Motors
+
+Safety lives on the device:
+
+- every target is clamped to the motion limits and moves no faster than 60°/s, 30 mm/s and 4 rad/s
+  for the antennas (woken with its motors on, the head comes up in about 0.3 s);
+- started, the motors turn on and the head goes to rest from wherever it is, in 2 s or longer when the
+  way is long, without turning the body; stopped (Ctrl-C, SIGTERM, a crash, a lost connection), it lies
+  down on the body the same way (about 3 s from rest), then the motors turn off, even when lying down
+  failed; a second Ctrl-C or SIGTERM turns them off at once;
+- the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
+- asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,
+  they turn on and the head rises in about 3 s, while the microphone already goes to Nestor.
+
+`nestor-reachy stop` (or SIGQUIT to the driver) is the emergency stop: the motors turn off at once,
+without a motion, until the driver starts again. It tells the drivers of that daemon run by the same
+user (each lists itself in the temporary directory while it runs), then asks the
+daemon, so it works even when a driver hangs. A driver run by another user is not told: it would turn
+the motors on again at its next rise. The daemon's dashboard (port 8000) and the power button stay
+independent ways to stop the robot.
+
+```bash
+nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+nestor-reachy stop
+```
+
+The simulator has no torque: motors going limp show only on the robot.
 
 ## Development
 
@@ -49,7 +113,7 @@ the SDK, both from PyPI. To test against local checkouts instead:
 uv sync
 uv run lefthook install      # pre-push: ruff, ty and the lock on the pushed files
 uv run ruff check && uv run ruff format --check && uv run ty check && uv run pytest
-uv run --no-dev --group live --extra reachy pytest -m live   # with `nestor-reachy twin` running
+uv run --no-dev --group live --extra reachy pytest -m live   # with a daemon running (robot or simulator)
 ```
 
 ## License
