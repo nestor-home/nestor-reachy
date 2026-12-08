@@ -5,13 +5,18 @@
 its head and antennas follow the conversation: asleep, woken, listening, thinking, speaking, nodding on
 each word, laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
 
-> **Status:** validated on the MuJoCo twin only, never run on a physical Reachy Mini yet. A physical
-> robot's motors move only with `--motors`; without it, the robot is a voice satellite.
+It drives the robot through the Reachy Mini daemon (`--daemon`, `http://127.0.0.1:8000` by default:
+on a Reachy Mini Wireless, run it on the robot). Without a daemon it is a voice satellite, without a body.
 
 ```bash
 pip install "nestor-reachy[reachy,audio]"
-nestor-reachy twin --headless &                               # the simulated robot
 nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
+```
+
+No robot at hand: the SDK's simulator serves the same API, and the driver cannot tell them apart.
+
+```bash
+reachy-mini-daemon --sim --headless &
 ```
 
 ## Waking
@@ -76,7 +81,7 @@ service manager all the same.
 
 ## Motors
 
-Safety lives on the device, the same for the twin and the robot:
+Safety lives on the device:
 
 - every target is clamped to the motion limits and moves no faster than 60°/s, 30 mm/s and 4 rad/s
   for the antennas (woken with its motors on, the head comes up in about 0.3 s);
@@ -96,12 +101,12 @@ the motors on again at its next rise. The daemon's dashboard (port 8000) and the
 independent ways to stop the robot.
 
 ```bash
-nestor-reachy run --room salon --motors --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
 nestor-reachy stop
 ```
 
-Not yet checked on the robot (only on the twin, which has no torque to turn off): the speed limits
-against the real head, the motors actually going limp, a full night asleep.
+Checked so far on the simulator only, which has no torque to turn off: the speed limits against the
+real head, the motors going limp and a full night asleep remain to be checked on the robot.
 
 ## Development
 
@@ -113,7 +118,7 @@ the SDK, both from PyPI. To test against local checkouts instead:
 uv sync
 uv run lefthook install      # pre-push: ruff, ty and the lock on the pushed files
 uv run ruff check && uv run ruff format --check && uv run ty check && uv run pytest
-uv run --no-dev --group live --extra reachy pytest -m live   # with `nestor-reachy twin` running
+uv run --no-dev --group live --extra reachy pytest -m live   # with a daemon running (robot or simulator)
 ```
 
 ## License

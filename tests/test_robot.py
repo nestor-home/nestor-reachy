@@ -15,8 +15,8 @@ from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S, stop
 SLEEP_HEAD = "the SDK's sleep pose"
 
 
-def daemon(status: Any) -> httpx.MockTransport:
-    return httpx.MockTransport(lambda _request: httpx.Response(200, json=status))
+def daemon() -> httpx.MockTransport:
+    return httpx.MockTransport(lambda _request: httpx.Response(200, json={"state": "running"}))
 
 
 class FakeMini:
@@ -77,8 +77,8 @@ def sdk(monkeypatch: pytest.MonkeyPatch) -> list[FakeMini]:
     return made
 
 
-async def test_the_simulated_twin_is_driven_through_the_safety_policy(sdk: list[FakeMini]) -> None:
-    robot = await connect("http://127.0.0.1:8000/", transport=daemon({"simulation_enabled": True}))
+async def test_the_robot_is_driven_through_the_safety_policy(sdk: list[FakeMini]) -> None:
+    robot = await connect("http://127.0.0.1:8000/", transport=daemon())
     assert isinstance(robot, SafeRobot)
     [mini] = sdk
     assert (mini.options["port"], mini.options["spawn_daemon"], mini.options["media_backend"]) == (
@@ -100,25 +100,18 @@ async def test_the_simulated_twin_is_driven_through_the_safety_policy(sdk: list[
     assert start[4] is None, "the body is never turned"
 
 
-async def test_a_physical_robot_moves_only_with_explicit_consent(sdk: list[FakeMini]) -> None:
-    physical = daemon({"simulation_enabled": False})
-    assert await connect(transport=physical) is None
-    assert not sdk
-    assert isinstance(await connect(transport=physical, motors=True), SafeRobot)
-
-
 async def test_without_a_daemon_there_is_no_body() -> None:
     assert await connect("http://127.0.0.1:9") is None
-    assert await connect(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text="<html>"))) is None
+    assert await connect(transport=httpx.MockTransport(lambda _r: httpx.Response(404))) is None
 
 
 async def test_without_the_sdk_there_is_no_body(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "reachy_mini", None)
-    assert await connect(transport=daemon({"simulation_enabled": True})) is None
+    assert await connect(transport=daemon()) is None
 
 
 async def test_a_robot_that_refuses_the_connection_gives_no_body(sdk: list[FakeMini]) -> None:
-    assert await connect("http://127.0.0.1:9999", transport=daemon({"simulation_enabled": True})) is None
+    assert await connect("http://127.0.0.1:9999", transport=daemon()) is None
 
 
 async def test_closing_a_lost_robot_does_not_raise(sdk: list[FakeMini]) -> None:

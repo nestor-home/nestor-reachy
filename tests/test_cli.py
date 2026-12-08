@@ -36,12 +36,12 @@ def no_pairing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PAIRING_CODE, raising=False)
 
 
-def body(monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot | None = None) -> list[tuple[str, bool]]:
-    """`connect` gives a body made of `robot`, or none; the daemons and consents it was given, in order."""
-    asked: list[tuple[str, bool]] = []
+def body(monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot | None = None) -> list[str]:
+    """`connect` gives a body made of `robot`, or none; the daemons it was given, in order."""
+    asked: list[str] = []
 
-    async def connect(url: str, *, motors: bool) -> SafeRobot | None:
-        asked.append((url, motors))
+    async def connect(url: str) -> SafeRobot | None:
+        asked.append(url)
         return None if robot is None else SafeRobot(robot)
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
@@ -73,13 +73,13 @@ async def serve_until(monkeypatch: pytest.MonkeyPatch, argv: list[str], during: 
     return ran[0]
 
 
-async def test_run_connects_the_twin_and_runs_the_satellite_in_its_room(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_run_connects_the_robot_and_runs_the_satellite_in_its_room(monkeypatch: pytest.MonkeyPatch) -> None:
     asked = body(monkeypatch, RecordingRobot())
     ran = runs(monkeypatch)
     await cli.serve(cli.parse(["run", "--core", "http://nestor.local:8471", "--room", "bureau"]))
 
     [satellite] = ran
-    assert asked == [("http://127.0.0.1:8000", False)]
+    assert asked == ["http://127.0.0.1:8000"]
     device = satellite.satellite.manifest.device
     assert (device.id, device.room, device.model) == ("reachy-bureau", "bureau", "reachy-mini")
     assert satellite.satellite.tokens.path.name == "reachy-bureau.json"
@@ -129,19 +129,6 @@ def test_main_runs_until_interrupted(monkeypatch: pytest.MonkeyPatch) -> None:
     cli.main(["run", "--core", "http://h:8471", "--room", "salon", "-v"])
 
 
-def test_twin_starts_the_simulated_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
-    started: list[list[str]] = []
-    monkeypatch.setattr(
-        os, "execve", lambda python, args, env: started.append([python, *args, env["REACHY_MINI_TELEMETRY"]])
-    )
-    cli.main(["twin", "--headless"])
-    cli.main(["twin"])
-    headless, windowed = started
-    assert headless[0] == sys.executable, "no viewer: no need for mjpython"
-    assert "--sim" in headless and "--headless" in headless and headless[-1] == "0"
-    assert windowed[0].endswith("mjpython") and "--headless" not in windowed
-
-
 async def test_it_wakes_on_hey_jarvis_and_reports_speech_in_the_room_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -176,14 +163,6 @@ async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(monkeypatch:
 
     await serve_until(monkeypatch, ["--enter-to-talk", "--lang", "en"], pressing)
     assert pressed == ["cancel", "wake", "cancel", "wake", "cancel"], "asleep a line wakes it, awake it cuts it off"
-
-
-async def test_the_motors_of_a_physical_robot_move_only_with_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = body(monkeypatch, RecordingRobot())
-    runs(monkeypatch)
-    await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"]))
-    await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon", "--motors"]))
-    assert [motors for _, motors in asked] == [False, True]
 
 
 async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(

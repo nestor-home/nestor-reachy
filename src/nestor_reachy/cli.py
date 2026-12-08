@@ -1,9 +1,8 @@
 """`nestor-reachy`: Reachy Mini as a satellite of a Nestor core.
 
-    nestor-reachy twin --headless            # the simulated robot (MuJoCo), needs the `reachy` extra
     nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
     nestor-reachy run --core http://nestor.local:8471 --room salon   # once paired, or to pair by its device code
-    nestor-reachy run --room salon --motors --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+    nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
     nestor-reachy stop                       # emergency stop: the motors off at once
 
 Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or
@@ -12,8 +11,9 @@ type in Nestor the code it says on its speaker (and logs). Its microphone goes t
 line wakes it, another cuts it off). The voice goes through the machine's default microphone and speaker (`audio`
 extra), or the PortAudio devices named by `--input-device` and `--output-device` (the robot's own: "Reachy Mini Audio").
 
-The twin always moves; a physical robot's motors move only with `--motors`, under the safety policy of
-`nestor_reachy.robot` (bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep).
+It drives the robot behind the Reachy Mini daemon (`--daemon`), under the safety policy of `nestor_reachy.robot`
+(bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep). Without a robot, the SDK's
+simulator serves the same API (`reachy-mini-daemon --sim`).
 `nestor-reachy stop`, or SIGQUIT to the running driver, turns the motors off at once, until it starts again. With
 `--managed`, a person can update it from Nestor: it installs the newer version from
 PyPI into the environment it runs from, then starts again with the same command (run it under a service manager all
@@ -26,7 +26,6 @@ import contextlib
 import fcntl
 import logging
 import os
-import shutil
 import signal
 import sys
 import tempfile
@@ -57,9 +56,6 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument("--id", help="this robot's id (default: reachy-<room>)")
     run.add_argument("--daemon", default=DAEMON, help=f"the Reachy Mini daemon (default: {DAEMON})")
     run.add_argument(
-        "--motors", action="store_true", help="move a physical robot's motors (the simulated twin always moves)"
-    )
-    run.add_argument(
         "--sleep-after", type=float, default=5.0, help="minutes asleep before the motors go off (default: 5)"
     )
     run.add_argument("--token-file", help="where the token is kept (default: ~/.config/nestor-reachy/<id>.json)")
@@ -70,8 +66,6 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument("-v", "--verbose", action="store_true")
     emergency = commands.add_parser("stop", help="emergency stop: the robot's motors off at once, no motion")
     emergency.add_argument("--daemon", default=DAEMON, help=f"the Reachy Mini daemon (default: {DAEMON})")
-    twin = commands.add_parser("twin", help="start the simulated Reachy Mini (MuJoCo daemon)")
-    twin.add_argument("--headless", action="store_true", help="no window")
     return parser.parse_args(argv)
 
 
@@ -83,7 +77,7 @@ async def serve(args: argparse.Namespace) -> None:
     listing = _drivers()
     device_id = args.id or f"reachy-{args.room}"
 
-    robot = await connect(args.daemon, motors=args.motors)
+    robot = await connect(args.daemon)
     try:
         satellite = ReachySatellite(
             args.core,
@@ -180,25 +174,8 @@ def _daemon_key(daemon: str) -> str:
     return f"{url.scheme}://{host}:{url.port or 80}"
 
 
-def twin(headless: bool) -> None:
-    """Replace this process with the Reachy Mini daemon in simulation, on the default port. Its window
-    needs MuJoCo's `mjpython` on macOS; headless, the plain interpreter is enough."""
-    python = (
-        sys.executable
-        if headless
-        else shutil.which("mjpython") or os.path.join(os.path.dirname(sys.executable), "mjpython")
-    )
-    args = [python, "-m", "reachy_mini.daemon.app.main", "--sim", "--no-media", "--scene", "minimal",
-            "--fastapi-host", "127.0.0.1", "--fastapi-port", "8000", "--no-preload-datasets",
-            "--dataset-update-interval", "0", *(["--headless"] if headless else [])]  # fmt: skip
-    os.execve(python, args, {**os.environ, "REACHY_MINI_TELEMETRY": "0"})
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse(argv)
-    if args.command == "twin":
-        twin(args.headless)
-        return
     if args.command == "stop":
         told, cut = asyncio.run(emergency_stop(args.daemon))
         if not told:

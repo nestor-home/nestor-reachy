@@ -11,7 +11,6 @@
   not even a command that was in flight when it came.
 - P5. `rest` lays the head down and turns the motors off; `start` raises it again as in P2. No target is sent
   before the head has risen.
-- P6. `connect` drives a physical robot only with `motors=True`; the MuJoCo twin always, through the same policy.
 
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
 """
@@ -212,19 +211,14 @@ def _head(pose: Pose) -> Any:
     return create_head_pose(z=pose.z, roll=pose.roll, pitch=pose.pitch, yaw=pose.yaw, mm=True, degrees=True)
 
 
-async def connect(
-    url: str = DAEMON, *, motors: bool = False, transport: httpx.AsyncBaseTransport | None = None
-) -> SafeRobot | None:
-    """The Reachy Mini behind a local daemon, or `None` (logged): no daemon, a physical robot without `motors`, or
-    the SDK missing. Without a body, the satellite still speaks and listens."""
+async def connect(url: str = DAEMON, *, transport: httpx.AsyncBaseTransport | None = None) -> SafeRobot | None:
+    """The Reachy Mini behind its daemon (the robot's, or the SDK's simulator: the same API), or `None` (logged): no
+    daemon, or the SDK missing. Without a body, the satellite still speaks and listens."""
     try:
         async with httpx.AsyncClient(base_url=url, timeout=2, transport=transport) as http:
-            status = (await http.get("/api/daemon/status")).json()
-    except (httpx.HTTPError, ValueError):
-        logger.warning("no Reachy Mini daemon at %s: running without a body (start one with `nestor-reachy twin`)", url)
-        return None
-    if status.get("simulation_enabled") is not True and not motors:
-        logger.warning("the daemon at %s drives a physical robot: its motors move only with --motors", url)
+            (await http.get("/api/daemon/status")).raise_for_status()
+    except httpx.HTTPError:
+        logger.warning("no Reachy Mini daemon at %s: running without a body", url)
         return None
     try:
         from reachy_mini import ReachyMini

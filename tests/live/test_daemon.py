@@ -1,8 +1,8 @@
-"""The MuJoCo twin follows the intents under the motor safety policy (pytest -m live, with `nestor-reachy twin
---headless` running).
+"""The robot follows the intents under the motor safety policy (pytest -m live, with a Reachy Mini daemon running:
+the robot's, or the SDK's simulator, `reachy-mini-daemon --sim --headless`).
 
-It reads the simulated robot back: these are the virtual motors moving, not our intents. The twin ignores torque
-(its backend has no motors to turn off): P4 shows here as the absence of motion, P3 and P5 as the head lying down.
+It reads the robot back through a second client: these are the motors moving, not our intents. The simulator ignores
+torque: there, P4 shows as the absence of motion, P3 and P5 as the head lying down.
 """
 
 import asyncio
@@ -22,12 +22,12 @@ pytestmark = pytest.mark.live
 
 
 @pytest.fixture
-async def twin() -> AsyncIterator[tuple[SafeRobot, Any]]:
+async def daemon() -> AsyncIterator[tuple[SafeRobot, Any]]:
     """The driver's robot, and a second client of the daemon that reads the simulated motors back (closed after the
     test, pass or fail: an open client keeps the test process alive)."""
     robot = await connect()
     if robot is None:
-        pytest.skip("no simulated Reachy Mini daemon: run `nestor-reachy twin --headless`")
+        pytest.skip("no Reachy Mini daemon running")
     from reachy_mini import ReachyMini
 
     reader = await asyncio.to_thread(ReachyMini, connection_mode="localhost_only", spawn_daemon=False,
@@ -60,8 +60,8 @@ async def sample(mini: Any, duration_s: float, animator: Animator, *, beat_every
     return samples
 
 
-async def test_the_simulated_reachy_follows_the_intents(twin: tuple[SafeRobot, Any]) -> None:
-    robot, mini = twin
+async def test_the_reachy_follows_the_intents(daemon: tuple[SafeRobot, Any]) -> None:
+    robot, mini = daemon
     animator = Animator(robot)
     animator.connected(True)
     animator.waking(Waking.AWAKE)
@@ -84,10 +84,10 @@ async def test_the_simulated_reachy_follows_the_intents(twin: tuple[SafeRobot, A
     assert max(s[3] for s in laughing) > REST_ANTENNAS[1] - REST_ANTENNAS[0] + 0.8, "the antennas ignore the laugh"
 
 
-async def test_the_twin_starts_softly_wakes_within_its_speed_limit_and_lies_down_when_closed(
-    twin: tuple[SafeRobot, Any],
+async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_down_when_closed(
+    daemon: tuple[SafeRobot, Any],
 ) -> None:
-    robot, mini = twin
+    robot, mini = daemon
     try:
         await robot.start()  # P2
         tilt, _, _ = await read(mini)
@@ -121,10 +121,10 @@ async def test_the_twin_starts_softly_wakes_within_its_speed_limit_and_lies_down
     assert max(falls) < SPEEDS.z_mm_s * 1.4, f"the head went down at {max(falls):.0f} mm/s"
 
 
-async def test_asleep_for_a_while_the_twin_lies_down_then_rises_when_woken_and_a_halt_freezes_it(
-    twin: tuple[SafeRobot, Any],
+async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_a_halt_freezes_it(
+    daemon: tuple[SafeRobot, Any],
 ) -> None:
-    robot, mini = twin
+    robot, mini = daemon
     animator = Animator(robot, sleep_after_s=1.0)  # P5, shortened
     animator.connected(True)
     await animator.start()
@@ -138,7 +138,7 @@ async def test_asleep_for_a_while_the_twin_lies_down_then_rises_when_woken_and_a
         tilt, _, spread = await read(mini)
         assert tilt < 8 and spread > 0.8, "up again, antennas raised"
 
-        robot.halt()  # P4: the twin has no torque to cut, so it shows as no new target
+        robot.halt()  # P4: the simulator has no torque to cut, so it shows as no new target
         animator.behavior(Behavior.SPEAKING)
         animator.expression(Expression.JOY, 1.0)
         later = await sample(mini, 2.0, animator, beat_every_s=0.3)

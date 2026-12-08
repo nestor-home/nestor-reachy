@@ -1,6 +1,6 @@
 """Reachy Mini as a satellite: the SDK's connection, with the animator as its body.
 
-Without a robot (no twin running), it is still a voice satellite: it then declares no motion. Its audio
+Without a robot (no daemon reachable), it is still a voice satellite: it then declares no motion. Its audio
 capabilities follow from the microphone and the speaker it is given; it has no screen, so no text. Its microphone
 goes to the core only once woken, by its `wake_word` heard on the device or by `satellite.wake()`; its `vad` tells
 the core when people speak in the room while it sleeps, without sending a sound. The body shows it: head lowered
