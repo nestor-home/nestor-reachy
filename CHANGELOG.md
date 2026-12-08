@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/nestor-home/nestor-reachy/compare/v0.6.1...v0.7.0) (2026-12-08)
+
+
+### Features
+
+* the head camera as the satellite's camera, and a gaze that turns toward who speaks ([#89](https://github.com/nestor-home/nestor-reachy/issues/89)) ([a21e114](https://github.com/nestor-home/nestor-reachy/commit/a21e114e941c9c73e9e162cf831f253a75da639c))
+
 ## [0.6.1](https://github.com/nestor-home/nestor-reachy/compare/v0.6.0...v0.6.1) (2026-12-08)
 
 
