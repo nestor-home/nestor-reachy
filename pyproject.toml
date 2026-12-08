@@ -28,9 +28,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# The Reachy Mini SDK, with its simulator (MuJoCo) for working without a robot. Version pinned: the driver relies on its API.
-reachy = ["reachy-mini[mujoco]==1.15.1"]
-# This machine's microphone and speaker (the simulator has no audio of its own).
+# The Reachy Mini SDK. Version pinned: the driver relies on its API.
+reachy = ["reachy-mini==1.15.1"]
+# The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 
 [project.scripts]
@@ -63,7 +63,7 @@ live = [
 [tool.uv]
 # reachy-mini pins websockets < 16, the server needs >= 17: they never share an environment.
 conflicts = [[{ extra = "reachy" }, { group = "dev" }]]
-# The latest GStreamer plugin wheels (pulled by reachy-mini) skip CPython 3.12; 1.28.7 has them (as in the POC).
+# The latest GStreamer plugin wheels (pulled by reachy-mini) skip CPython 3.12 on macOS and Windows; 1.28.7 has them.
 constraint-dependencies = [
     "gstreamer-plugins==1.28.7",
     "gstreamer-plugins-gpl==1.28.7",

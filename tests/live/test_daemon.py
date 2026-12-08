@@ -23,7 +23,7 @@ pytestmark = pytest.mark.live
 
 @pytest.fixture
 async def daemon() -> AsyncIterator[tuple[SafeRobot, Any]]:
-    """The driver's robot, and a second client of the daemon that reads the simulated motors back (closed after the
+    """The driver's robot, and a second client of the daemon that reads the motors back (closed after the
     test, pass or fail: an open client keeps the test process alive)."""
     robot = await connect()
     if robot is None:

@@ -16,6 +16,7 @@ nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?c
 No robot at hand: the SDK's simulator serves the same API, and the driver cannot tell them apart.
 
 ```bash
+pip install "reachy-mini[mujoco]"
 reachy-mini-daemon --sim --headless &
 ```
 
@@ -51,11 +52,6 @@ The driver uses the system's default devices unless told otherwise: list them, t
 python -m sounddevice                                         # the PortAudio devices, by index and name
 nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio" -v
 ```
-
-Not measured yet, on any Reachy Mini: which of the array's channels it hears, how far the word
-carries, how often it wakes by mistake (television, music, conversation), and whether the Wireless'
-daemon leaves the card to another program. The threshold of the word is the model's until a bench
-says otherwise.
 
 ## Pairing
 
@@ -105,8 +101,7 @@ nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-devic
 nestor-reachy stop
 ```
 
-Checked so far on the simulator only, which has no torque to turn off: the speed limits against the
-real head, the motors going limp and a full night asleep remain to be checked on the robot.
+The simulator has no torque: motors going limp show only on the robot.
 
 ## Development
 
