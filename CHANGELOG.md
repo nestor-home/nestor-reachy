@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/nestor-home/nestor-reachy/compare/v0.5.5...v0.6.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* wake on hey jarvis, drive a physical Reachy Mini under a motor safety policy ([#79](https://github.com/nestor-home/nestor-reachy/issues/79))
+
+### Features
+
+* wake on hey jarvis, drive a physical Reachy Mini under a motor safety policy ([#79](https://github.com/nestor-home/nestor-reachy/issues/79)) ([da7881e](https://github.com/nestor-home/nestor-reachy/commit/da7881e19641836e30fc083970c50b5a11738373))
+
 ## [0.5.5](https://github.com/nestor-home/nestor-reachy/compare/v0.5.4...v0.5.5) (2026-12-08)
 
 
