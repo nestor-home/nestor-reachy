@@ -18,14 +18,17 @@ from nestor_satellite import (
     PAIRING_URI,
     SPEECH_ACTIVITY,
     UPDATE,
+    VIDEO_CAPTURE,
+    Camera,
     PairingFailed,
+    PatternCamera,
     Satellite,
     Waking,
     detectors,
 )
 from nestor_satellite.detectors import MicroWakeWord
 
-from nestor_reachy import ReachySatellite, SafeRobot, cli
+from nestor_reachy import Reachy, ReachySatellite, SafeRobot, cli
 
 from .doubles import RecordingRobot, laid_down, until
 
@@ -54,13 +57,18 @@ async def risen(drivers: Path, motors: RecordingRobot) -> None:
     await until(lambda: any(e[0] == "goto" for e in motors.events))
 
 
-def body(monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot | None = None) -> list[str]:
-    """`connect` gives a body made of `robot`, or none; the daemons it was given, in order."""
-    asked: list[str] = []
+def body(
+    monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot | None = None, camera: Camera | None = None
+) -> list[tuple[str, bool]]:
+    """`connect` gives a body made of `robot` (with `camera` when asked for one), or none; the daemons it was given,
+    and whether a camera was asked for, in order."""
+    asked: list[tuple[str, bool]] = []
 
-    async def connect(url: str) -> SafeRobot | None:
-        asked.append(url)
-        return None if robot is None else SafeRobot(robot)
+    async def connect(url: str, *, camera: bool = False) -> Reachy | None:
+        asked.append((url, camera))
+        return None if robot is None else Reachy(SafeRobot(robot), camera=given if camera else None)
+
+    given = camera
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
     monkeypatch.setattr(cli, "connect", connect)
@@ -97,12 +105,23 @@ async def test_run_connects_the_robot_and_runs_the_satellite_in_its_room(monkeyp
     await cli.serve(cli.parse(["run", "--core", "http://nestor.local:8471", "--room", "bureau"]))
 
     [satellite] = ran
-    assert asked == ["http://127.0.0.1:8000"]
+    assert asked == [("http://127.0.0.1:8000", False)], "no camera unless asked"
     device = satellite.satellite.manifest.device
     assert (device.id, device.room, device.model) == ("reachy-bureau", "bureau", "reachy-mini")
     assert satellite.satellite.tokens.path.name == "reachy-bureau.json"
     assert satellite.satellite.manifest.software.name == "nestor-reachy", "it names its own package"
     assert UPDATE not in satellite.satellite.manifest.names, "updated from Nestor only when managed"
+
+
+@pytest.mark.parametrize("camera", [False, True])
+async def test_the_head_camera_is_the_satellites_only_when_asked_for(
+    monkeypatch: pytest.MonkeyPatch, camera: bool
+) -> None:
+    asked = body(monkeypatch, RecordingRobot(), PatternCamera())
+    ran = runs(monkeypatch)
+    await cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon", *(["--camera"] if camera else [])]))
+    assert asked == [("http://127.0.0.1:8000", camera)]
+    assert (VIDEO_CAPTURE in ran[0].satellite.manifest.names) is camera
 
 
 @pytest.mark.parametrize("managed", [False, True])

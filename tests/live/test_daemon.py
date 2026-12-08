@@ -25,9 +25,10 @@ pytestmark = pytest.mark.live
 async def daemon() -> AsyncIterator[tuple[SafeRobot, Any]]:
     """The driver's robot, and a second client of the daemon that reads the motors back (closed after the
     test, pass or fail: an open client keeps the test process alive)."""
-    robot = await connect()
-    if robot is None:
+    reachy = await connect()
+    if reachy is None:
         pytest.skip("no Reachy Mini daemon running")
+    robot = reachy.robot
     from reachy_mini import ReachyMini
 
     reader = await asyncio.to_thread(ReachyMini, connection_mode="localhost_only", spawn_daemon=False,
@@ -146,3 +147,16 @@ async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_
         assert max(tilts) - min(tilts) < 1 and max(spreads) - min(spreads) < 0.05, "neither speaking nor laughing"
     finally:
         await animator.close()
+
+
+async def test_with_a_camera_the_daemon_serves_the_heads_images() -> None:
+    reachy = await connect(camera=True)
+    if reachy is None:
+        pytest.skip("no Reachy Mini daemon running")
+    try:
+        if reachy.camera is None:
+            pytest.skip("this daemon serves no image (a headless simulator renders none)")
+        frame = await reachy.camera.read()
+        assert frame.width > 0 and frame.height > 0
+    finally:
+        await reachy.robot.close()

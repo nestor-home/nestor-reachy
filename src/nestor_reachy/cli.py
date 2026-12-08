@@ -3,6 +3,7 @@
     nestor-reachy run --room salon --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X"
     nestor-reachy run --core http://nestor.local:8471 --room salon   # once paired, or to pair by its device code
     nestor-reachy run --room salon --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+    nestor-reachy run --room salon --camera  # its head camera for Nestor's sessions, and faces to look at
     nestor-reachy stop                       # emergency stop: the motors off at once
 
 Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or
@@ -15,6 +16,11 @@ It drives the robot behind the Reachy Mini daemon (`--daemon`), under the safety
 (bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep). Without a robot, the SDK's
 simulator serves the same API (`reachy-mini-daemon --sim`). `nestor-reachy stop`, or SIGQUIT to the running driver,
 turns the motors off at once, until it starts again.
+
+Awake, its head turns toward who speaks, from the direction of arrival of the robot's microphone array. With
+`--camera`, the head's camera becomes the satellite's: Nestor can show it, take still pictures and call with video
+in the sessions a person opens, and the head settles on the speaker's face, found on the device. Without it, the
+driver never reads the camera.
 
 With `--managed`, a person can update it from Nestor: it installs the newer version from PyPI into the environment it
 runs from, then starts again with the same command (run it under a service manager all the same).
@@ -58,6 +64,9 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument(
         "--sleep-after", type=float, default=5.0, help="minutes asleep before the motors go off (default: 5)"
     )
+    run.add_argument(
+        "--camera", action="store_true", help="the head's camera for Nestor's sessions, and faces to look at"
+    )
     run.add_argument("--token-file", help="where the token is kept (default: ~/.config/nestor-reachy/<id>.json)")
     sdk.add_audio_arguments(run, wake_word="hey_jarvis")
     run.add_argument(
@@ -77,12 +86,16 @@ async def serve(args: argparse.Namespace) -> None:
     listing = _drivers()
     device_id = args.id or f"reachy-{args.room}"
 
-    robot = await connect(args.daemon)
+    reachy = await connect(args.daemon, camera=args.camera)
+    robot = reachy.robot if reachy is not None else None
     try:
         satellite = ReachySatellite(
             args.core,
             args.room,
             robot=robot,
+            camera=reachy.camera if reachy is not None else None,
+            ears=reachy.ears if reachy is not None else None,
+            eyes=reachy.eyes if reachy is not None else None,
             tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
             device_id=device_id,
             enrollment=args.pairing_uri or args.pairing_code,
