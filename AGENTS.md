@@ -60,4 +60,4 @@ tests/            pose and safety units, conformance with the robot mocked, live
 - Tests run in random order (`pytest-randomly`, seed printed at the top): a test never relies on another. Replay
   an order with `pytest --randomly-seed=<seed>`.
 - The robot is a recording double; the Reachy SDK is a fake module; time is an injected clock.
-- Uncovered code is either tested for a real behaviour or deleted — never excluded.
+- Uncovered code is either tested for a real behaviour or deleted, never excluded.

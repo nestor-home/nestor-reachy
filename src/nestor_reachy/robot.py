@@ -211,11 +211,11 @@ def _head(pose: Pose) -> Any:
     return create_head_pose(z=pose.z, roll=pose.roll, pitch=pose.pitch, yaw=pose.yaw, mm=True, degrees=True)
 
 
-async def connect(url: str = DAEMON, *, transport: httpx.AsyncBaseTransport | None = None) -> SafeRobot | None:
+async def connect(url: str = DAEMON) -> SafeRobot | None:
     """The Reachy Mini behind its daemon (the robot's, or the SDK's simulator: the same API), or `None` (logged): no
     daemon, or the SDK missing. Without a body, the satellite still speaks and listens."""
     try:
-        async with httpx.AsyncClient(base_url=url, timeout=2, transport=transport) as http:
+        async with httpx.AsyncClient(base_url=url, timeout=2) as http:
             (await http.get("/api/daemon/status")).raise_for_status()
     except httpx.HTTPError:
         logger.warning("no Reachy Mini daemon at %s: running without a body", url)
@@ -237,10 +237,10 @@ async def connect(url: str = DAEMON, *, transport: httpx.AsyncBaseTransport | No
     return SafeRobot(ReachyMiniRobot(mini))
 
 
-async def stop(url: str = DAEMON, *, transport: httpx.AsyncBaseTransport | None = None) -> bool:
+async def stop(url: str = DAEMON) -> bool:
     """P4 from outside: the daemon turns the motors off now, whatever drives them. Whether it did."""
     try:
-        async with httpx.AsyncClient(base_url=url, timeout=2, transport=transport) as http:
+        async with httpx.AsyncClient(base_url=url, timeout=2) as http:
             return (await http.post("/api/motors/set_mode/disabled")).is_success
     except httpx.HTTPError:
         return False

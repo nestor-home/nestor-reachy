@@ -8,7 +8,7 @@ from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speed
 from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, SLEEP, travel_s
 from nestor_reachy.robot import MIN_JERK_PEAK, SOFT_S
 
-from .doubles import Clock, RecordingRobot, laid_down, linked
+from .doubles import Clock, RecordingRobot, laid_down, linked, until
 
 FRAME = 1 / RATE_HZ
 FAST = Speeds(1e9, 1e9, 1e9)
@@ -65,7 +65,7 @@ async def test_it_starts_softly_before_any_gesture() -> None:
     animator.connected(True)
     animator.behavior(Behavior.SPEAKING)
     await animator.start()
-    await asyncio.sleep(0.1)
+    await until(lambda: bool(motors.targets))
     await animator.close()
     assert motors.events[:2] == [("torque", True), ("goto", REST, SOFT_S)], "motors on, then to rest in 2 s"
     assert motors.targets, "then the gestures"
@@ -76,7 +76,7 @@ async def test_closing_lays_the_head_down_then_turns_the_motors_off() -> None:
     animator = Animator(SafeRobot(motors))
     animator.connected(True)
     await animator.start()
-    await asyncio.sleep(0.1)
+    await until(lambda: bool(motors.targets))
     sent = len(motors.targets)
     await animator.close()
     assert laid_down(motors.events) and motors.closed
@@ -120,20 +120,24 @@ async def test_asleep_for_a_while_it_lies_down_unpowered_and_rises_when_woken() 
     animator = Animator(SafeRobot(motors, clock=clock), sleep_after_s=300, clock=clock)
     animator.connected(True)
     await animator.start()
-    for _ in range(3):
-        clock.now += 150
+
+    def later() -> None:
+        clock.now += 10
         animator.heartbeat()
-        await asyncio.sleep(0.1)
-    assert laid_down(motors.events)
+
+    await until(lambda: laid_down(motors.events), each=later)
+    assert clock.now - 100 >= 300, "not before five minutes asleep"
     sent = len(motors.targets)
     await asyncio.sleep(0.1)
     assert len(motors.targets) == sent, "lying down, nothing is sent"
 
     animator.waking(Waking.AWAKE)
-    for _ in range(5):
+
+    def frame() -> None:
         clock.now += FRAME
         animator.heartbeat()
-        await asyncio.sleep(0.05)
+
+    await until(lambda: len(motors.targets) > sent, each=frame)
     await animator.close()
     rise = MIN_JERK_PEAK * travel_s(SLEEP, REST)
     assert ("torque", True) in motors.events[-5:] and ("goto", REST, rise) in motors.events[-5:]
@@ -217,7 +221,7 @@ async def test_losing_the_robot_does_not_break_anything() -> None:
     robot.breaks.add("present")  # gone from the first call
     animator = Animator(SafeRobot(robot))
     await animator.start()
-    await asyncio.sleep(0.05)
+    await until(lambda: animator.lost)
     animator.behavior(Behavior.SPEAKING)
     animator.beat()
     await animator.close()
@@ -305,8 +309,8 @@ async def test_a_robot_lost_on_the_way_lies_down_with_its_motors_off() -> None:
     animator.connected(True)
     motors.breaks.add("set")  # a passing error from the daemon
     await animator.start()
-    await asyncio.sleep(0.1)
-    assert animator.lost and laid_down(motors.events)
+    await until(lambda: animator.lost)
+    assert laid_down(motors.events)
     await animator.close()
 
 
@@ -315,12 +319,11 @@ async def test_asked_to_identify_while_lying_down_it_rises_then_wiggles() -> Non
     motors = RecordingRobot(clock=clock)  # a motion takes its time
     animator = Animator(SafeRobot(motors, clock=clock), sleep_after_s=1, clock=clock)
     await animator.start()  # not paired yet: no link
-    while ("torque", False) not in motors.events:
+
+    def frame() -> None:
         clock.now += FRAME
-        await asyncio.sleep(0.01)
+
+    await until(lambda: ("torque", False) in motors.events, each=frame)
     animator.identify()
-    for _ in range(int(IDENTIFY_S / FRAME)):
-        clock.now += FRAME
-        await asyncio.sleep(0.005)
+    await until(lambda: any(abs(p.antennas[1] - REST.antennas[1]) > 0.2 for p in motors.targets), each=frame)  # once up
     await animator.close()
-    assert max(abs(p.antennas[1] - REST.antennas[1]) for p in motors.targets) > 0.2, "the wiggle, once up"

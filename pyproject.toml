@@ -89,6 +89,7 @@ module-name = "nestor_reachy"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib", "--cov=nestor_reachy", "--cov-report=term-missing:skip-covered", "-m", "not live"]
 markers = ["live: drives the robot behind a running daemon (or its simulator); run with `pytest -m live`"]

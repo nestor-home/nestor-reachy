@@ -1,13 +1,13 @@
 """The Reachy body: keeps the latest intents and animates the robot at 30 Hz, on the device.
 
-Safety never depends on the network: the animation loop runs locally and rests the robot when the
-link to the core is down, or when nothing has been heard from it (intent or audio) for
-`watchdog_s`: a frozen core cannot leave the head mid-gesture. It shows where the microphone stands: asleep or woken
-(at once, while the microphone already goes to the core: the motion never delays it). Asked to identify
-itself, it wiggles its antennas for a moment, even at rest (while it waits to be paired, the link is not up yet).
+Safety never depends on the network: the loop runs locally and rests the robot when the link to the core is down, or
+when nothing (intent or audio) has been heard from it for `watchdog_s`, so a frozen core cannot leave the head
+mid-gesture. The head shows where the microphone stands, asleep or woken; it moves the moment the device wakes, while
+the microphone already goes to the core. Asked to identify itself, it wiggles its antennas for a moment, even at rest
+(a device waiting to be paired has no link yet).
 
-The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when closed
-(P3), nothing more once the robot is halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
+The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
+closed (P3), nothing more once halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
 motors off (P5); whatever comes next turns them on again and raises the head.
 """
 
