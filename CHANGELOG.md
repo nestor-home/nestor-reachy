@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.5](https://github.com/nestor-home/nestor-reachy/compare/v0.5.4...v0.5.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency nestor-satellite to &gt;=0.7,&lt;0.8 ([#82](https://github.com/nestor-home/nestor-reachy/issues/82)) ([85508b8](https://github.com/nestor-home/nestor-reachy/commit/85508b862344e13e6fe5b5a2eb9aa8062002de2b))
+
 ## [0.5.4](https://github.com/nestor-home/nestor-reachy/compare/v0.5.3...v0.5.4) (2026-11-24)
 
 

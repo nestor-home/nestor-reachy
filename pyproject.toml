@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "nestor-reachy"
-version = "0.5.4"
+version = "0.5.5"
 description = "Reachy Mini as a Nestor satellite: the assistant's voice, attitude and expressions on a robot head."
 readme = "README.md"
 license = "MIT"
@@ -49,9 +49,9 @@ dev = [
     "ruff==0.17.6",
     "ty==0.0.115",
     # The server's black-box conformance suite. Tests only: the driver never imports it.
-    "nestor-home[voice]==0.19.0",
+    "nestor-home[voice]==0.19.1",
     "pytest-randomly==5.1.0",
-    "lefthook==2.3.1",
+    "lefthook==2.3.2",
 ]
 # Against a running daemon (robot or simulator): `uv run --no-dev --group live --extra reachy pytest -m live`.
 live = [
