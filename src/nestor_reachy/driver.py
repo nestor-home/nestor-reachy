@@ -13,7 +13,6 @@ antennas when asked to identify itself. Its manifest names this package (`softwa
 a person updates it from Nestor.
 """
 
-import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -23,6 +22,7 @@ from nestor_satellite import (
     IDENTIFY,
     AudioSink,
     AudioSource,
+    Capability,
     Device,
     Manifest,
     Satellite,
@@ -43,8 +43,8 @@ DISTRIBUTION = "nestor-reachy"
 
 def manifest(room: str, *, device_id: str | None = None, body: bool = True) -> Manifest:
     device = Device(device_id or f"reachy-{room}", MODEL, room, BRAND)
-    motion = (EXPRESSION, HEAD_MOTION, IDENTIFY) if body else ()
-    return dataclasses.replace(Manifest.of(device, *motion), software=Software.of(DISTRIBUTION))
+    motion = tuple(map(Capability, (EXPRESSION, HEAD_MOTION, IDENTIFY))) if body else ()
+    return Manifest(device, motion, software=Software.of(DISTRIBUTION))
 
 
 class ReachySatellite:
