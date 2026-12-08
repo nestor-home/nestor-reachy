@@ -12,6 +12,11 @@
 - P5. `rest` lays the head down and turns the motors off; `start` raises it again as in P2. No target is sent
   before the head has risen.
 
+The head's senses come with the connection: the microphone array's direction of arrival (`ArrayEars`, whenever the
+array answers on this machine's USB), and with `camera`, the camera as the daemon serves it (`HeadCamera`, the
+robot's or the simulator's render) and the faces found in it by Pollen's YuNet detector (`HeadEyes`), on the device.
+A sense that gives nothing is left out, logged once: the satellite runs without it.
+
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
 """
 
@@ -19,14 +24,18 @@ import asyncio
 import contextlib
 import logging
 import math
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from nestor_satellite import Camera, Frame, PixelFormat
 
+from nestor_reachy.gaze import Ears, Eyes
 from nestor_reachy.pose import LIMITS, REST, SLEEP, SPEEDS, Limits, Pose, Speeds, toward, travel_s
 
 logger = logging.getLogger(__name__)
@@ -35,6 +44,8 @@ DAEMON = "http://127.0.0.1:8000"
 SOFT_S = 2.0  # P2, P3: the shortest time the head takes to rise to rest or to lie down
 MIN_JERK_PEAK = 1.875  # a minimum jerk move's peak speed, over its average one
 STALL_S = 0.1  # P1: a late frame moves the head as if it came this late at most
+FRAME_WAIT_S = 3.0  # the camera gives an image within this, or it gives none
+DETECT_WIDTH = 320  # faces are looked for in an image about this wide (the detector's cost grows with it)
 
 
 class Robot(ABC):
@@ -211,12 +222,113 @@ def _head(pose: Pose) -> Any:
     return create_head_pose(z=pose.z, roll=pose.roll, pitch=pose.pitch, yaw=pose.yaw, mm=True, degrees=True)
 
 
-async def connect(url: str = DAEMON) -> SafeRobot | None:
+@dataclass(frozen=True, slots=True)
+class Reachy:
+    """A connected Reachy Mini: its motors, and those of its head's senses that answer."""
+
+    robot: SafeRobot
+    camera: Camera | None = None  # for the satellite: filmed only in the sessions Nestor opens
+    ears: Ears | None = None
+    eyes: Eyes | None = None
+
+
+class ArrayEars(Ears):
+    """The direction of arrival of the head's microphone array (`reachy_mini.media.audio_doa.AudioDoA`): an angle
+    from 0 (its left) through pi/2 (ahead) to pi (its right), and whether it hears speech."""
+
+    def __init__(self, doa: Any) -> None:
+        self._doa = doa
+        self._failed = False
+
+    async def voice(self) -> float | None:
+        try:
+            reading = await asyncio.to_thread(self._doa.get_DoA)
+        except Exception as error:
+            if not self._failed:
+                self._failed = True
+                logger.warning("the microphone array gives no direction (%s): the head does not follow it", error)
+            return None
+        if reading is None or not reading[1]:
+            return None
+        return 90.0 - math.degrees(reading[0])
+
+    async def close(self) -> None:
+        await asyncio.to_thread(self._doa.close)
+
+
+class HeadCamera(Camera):
+    """The head's camera as the daemon serves it (`ReachyMini.media`), BGR images; one read at a time, shared with
+    `HeadEyes`. The daemon owns the camera: starting and closing leave it as it is."""
+
+    def __init__(self, media: Any) -> None:
+        self._media = media
+        self._reading = threading.Lock()
+
+    def grab(self) -> Any:
+        """The latest image (a BGR numpy array), or `None`; blocks."""
+        with self._reading:
+            return self._media.get_frame()
+
+    async def image(self) -> Any:
+        """The next image, or `None` when none comes within `FRAME_WAIT_S`."""
+        deadline = time.monotonic() + FRAME_WAIT_S
+        while (image := await asyncio.to_thread(self.grab)) is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        return image
+
+    async def read(self) -> Frame:
+        image = await self.image()
+        if image is None:
+            raise EOFError("the camera gives no image")
+        height, width = image.shape[:2]
+        return Frame(width, height, image.tobytes(), PixelFormat.BGR)
+
+
+class HeadEyes(Eyes):
+    """Faces found by `detector` (Pollen's YuNet) in the head camera's latest image, on the device. Each is placed by
+    its nose, through the camera's intrinsics `camera_matrix()` (pixels; `None` when unknown)."""
+
+    def __init__(self, camera: HeadCamera, detector: Any, camera_matrix: Callable[[], Any]) -> None:
+        self._camera, self._detector, self._camera_matrix = camera, detector, camera_matrix
+        self._failed = False
+
+    async def faces(self) -> list[tuple[float, float]]:
+        try:
+            return await asyncio.to_thread(self._find)
+        except Exception as error:
+            if not self._failed:
+                self._failed = True
+                logger.warning("no face found in the camera's images (%s): the head follows the voice only", error)
+            return []
+
+    def _find(self) -> list[tuple[float, float]]:
+        image, matrix = self._camera.grab(), self._camera_matrix()
+        if image is None or matrix is None:
+            return []
+        step = max(1, image.shape[1] // DETECT_WIDTH)
+        return [bearing(face.nose[0] * step, face.nose[1] * step, matrix)
+                for face in self._detector.detect(image[::step, ::step])]  # fmt: skip
+
+
+def bearing(u: float, v: float, camera_matrix: Any) -> tuple[float, float]:
+    """The (yaw, pitch) in degrees of pixel (`u`, `v`) from the camera's axis (yaw positive: left; pitch positive:
+    below), through its intrinsics [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]."""
+    (fx, _, cx), (_, fy, cy) = camera_matrix[0], camera_matrix[1]
+    return -math.degrees(math.atan((u - cx) / fx)), math.degrees(math.atan((v - cy) / fy))
+
+
+async def connect(url: str = DAEMON, *, camera: bool = False) -> Reachy | None:
     """The Reachy Mini behind its daemon (the robot's, or the SDK's simulator: the same API), or `None` (logged): no
-    daemon, or the SDK missing. Without a body, the satellite still speaks and listens."""
+    daemon, or the SDK missing. Without a body, the satellite still speaks and listens.
+
+    Without `camera`, the daemon releases the camera and the sound card (the satellite's microphone and speaker use
+    it). With it, the daemon keeps them and serves the camera's images."""
     try:
         async with httpx.AsyncClient(base_url=url, timeout=2) as http:
             (await http.get("/api/daemon/status")).raise_for_status()
+            if camera:  # released by an earlier run without a camera: the daemon takes it back
+                with contextlib.suppress(httpx.HTTPError):
+                    await http.post("/api/media/acquire", timeout=10)
     except httpx.HTTPError:
         logger.warning("no Reachy Mini daemon at %s: running without a body", url)
         return None
@@ -229,12 +341,48 @@ async def connect(url: str = DAEMON) -> SafeRobot | None:
     try:
         mini = await asyncio.to_thread(
             ReachyMini, host=daemon.hostname, port=daemon.port or 8000, connection_mode="localhost_only",
-            spawn_daemon=False, media_backend="no_media", automatic_body_yaw=False, timeout=5,
+            spawn_daemon=False, media_backend="default" if camera else "no_media", automatic_body_yaw=False,
+            timeout=5,
         )  # fmt: skip
     except Exception as error:
         logger.warning("could not connect to the Reachy Mini (%s): running without a body", error)
         return None
-    return SafeRobot(ReachyMiniRobot(mini))
+    robot = SafeRobot(ReachyMiniRobot(mini))
+    ears = await asyncio.to_thread(_ears)
+    if not camera:
+        return Reachy(robot, ears=ears)
+    head = HeadCamera(mini.media)
+    if await head.image() is None:
+        logger.warning("the Reachy Mini camera gives no image: running without a camera")
+        return Reachy(robot, ears=ears)
+    return Reachy(robot, head, ears, await asyncio.to_thread(_eyes, head, mini.media))
+
+
+def _ears() -> Ears | None:
+    """The microphone array's direction of arrival, when the array answers on this machine's USB."""
+    try:
+        from reachy_mini.media.audio_doa import AudioDoA
+
+        doa = AudioDoA()
+    except Exception as error:
+        logger.info("no microphone array direction (%s): the head does not turn toward voices", error)
+        return None
+    if not doa.available:
+        logger.info("no microphone array direction: the head does not turn toward voices")
+        return None
+    return ArrayEars(doa)
+
+
+def _eyes(head: HeadCamera, media: Any) -> Eyes | None:
+    """Pollen's face detector over the head camera (its model is fetched once, then cached)."""
+    try:
+        from reachy_mini.vision.face_detector import FaceDetector
+
+        detector = FaceDetector()
+    except Exception as error:
+        logger.warning("no face detector (%s): the head turns toward voices only", error)
+        return None
+    return HeadEyes(head, detector, lambda: media.camera.K if media.camera is not None else None)
 
 
 async def stop(url: str = DAEMON) -> bool:

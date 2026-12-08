@@ -9,7 +9,7 @@ This file is for coding agents: read it before changing anything.
 uv sync                      # dev group; the SDK and the server come from PyPI
 uv run lefthook install      # pre-push: ruff, ty and the lock on the pushed files
 uv run ruff check && uv run ruff format --check && uv run ty check && uv run pytest
-uv run --no-dev --group live --extra reachy pytest -m live   # against a running daemon (robot or simulator)
+uv run --no-dev --group live --extra reachy pytest -m live tests/live   # against a running daemon (robot or simulator)
 ```
 
 All four must pass; CI runs them on Python 3.12 to 3.14. `pytest` measures branch coverage and fails
@@ -21,12 +21,15 @@ under 95 %. The `reachy` extra (the Reachy Mini SDK) and the `dev` group cannot 
 
 ```text
 src/nestor_reachy/
-├── pose.py       pure body language: pose(behavior, t, waking, expression, beat) → Pose, identify wiggle, limits
-├── animator.py   the satellite's Body: latest intents and waking state, identify, 30 Hz loop, watchdog → rest
-├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5), the Reachy Mini adapter, connect, stop
-├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite + animator
-└── cli.py        nestor-reachy run (pairing, wake word, enter-to-talk, emergency stop, audio devices) | stop
-tests/            pose and safety units, conformance with the robot mocked, live/ against a running daemon
+├── pose.py       pure body language: pose(behavior, t, waking, expression, beat, gaze) → Pose, identify wiggle, limits
+├── gaze.py       Ears and Eyes ports, Gaze: toward the voice then the face, smoothed, dead zones, held (pure)
+├── animator.py   the satellite's Body: latest intents and waking state, identify, 30 Hz loop, watchdog → rest,
+│                 the senses read only while awake
+├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5), the Reachy Mini adapter, the head's senses
+│                 (ArrayEars, HeadCamera, HeadEyes), connect → Reachy, stop
+├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite (with the head camera) + animator
+└── cli.py        nestor-reachy run (pairing, wake word, enter-to-talk, camera, emergency stop, audio devices) | stop
+tests/            pose, gaze and safety units, conformance with the robot mocked, live/ against a running daemon
 ```
 
 ## Safety rules
@@ -42,7 +45,10 @@ tests/            pose and safety units, conformance with the robot mocked, live
    motors outside `SafeRobot`.
 4. **Losing the robot never stops the satellite**: it keeps speaking and listening without a body.
 5. An intent never becomes a movement of a different kind (joy is never a displacement).
-6. **Identify moves the antennas only**, for `IDENTIFY_S`, clamped like any target: it is the one
+6. **The senses stay on the device.** The gaze turns the head only (never the body), as an offset on the attitude,
+   through `SafeRobot` like any target; faces are found on the device. The camera is read only with `--camera`:
+   its images leave the device only in the media sessions the core opens, through the SDK.
+7. **Identify moves the antennas only**, for `IDENTIFY_S`, clamped like any target: it is the one
    gesture allowed while the watchdog holds the head at rest (a device waiting to be paired has no
    link yet).
 

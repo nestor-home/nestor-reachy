@@ -28,8 +28,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# The Reachy Mini SDK. Version pinned: the driver relies on its API.
-reachy = ["reachy-mini==1.15.1"]
+# The Reachy Mini SDK. Version pinned: the driver relies on its API. With the head camera (`--camera`), the
+# satellite also reads pairing QR codes (the SDK's `qr` extra).
+reachy = ["reachy-mini==1.15.1", "nestor-satellite[qr]"]
 # The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 
@@ -52,6 +53,8 @@ dev = [
     "nestor-home[voice]==0.20.1",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.2",
+    # The `reachy` extra's QR reader: the tests give the satellite a camera without the Reachy SDK.
+    "nestor-satellite[qr]",
 ]
 # Against a running daemon (robot or simulator): `uv run --no-dev --group live --extra reachy pytest -m live`.
 live = [

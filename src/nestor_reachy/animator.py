@@ -9,6 +9,11 @@ the microphone already goes to the core. Asked to identify itself, it wiggles it
 The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
 closed (P3), nothing more once halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
 motors off (P5); whatever comes next turns them on again and raises the head.
+
+Awake, with `ears` (the microphone array's direction of arrival), the head turns toward who speaks, then onto their
+face with `eyes` (see `gaze.py`): the senses are read only while awake and linked, `HEAR_HZ` and `LOOK_HZ` times a
+second; asleep or held at rest, the head looks ahead again and nothing is read. While it speaks, its own voice
+comes from its own speaker: the voice is not followed then, faces still are.
 """
 
 import asyncio
@@ -19,10 +24,14 @@ from collections.abc import Callable
 
 from nestor_satellite import Behavior, Body, Expression, Waking
 
+from nestor_reachy.gaze import AHEAD, Ears, Eyes, Gaze
 from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, REST, Pose, identify, pose
 from nestor_reachy.robot import SafeRobot
 
 logger = logging.getLogger(__name__)
+
+HEAR_HZ = 10  # direction of arrival readings per second, while awake
+LOOK_HZ = 4  # face detections per second, while awake
 
 
 class Animator(Body):
@@ -32,9 +41,13 @@ class Animator(Body):
         *,
         watchdog_s: float = 2.0,
         sleep_after_s: float = 300.0,
+        ears: Ears | None = None,
+        eyes: Eyes | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._robot = robot
+        self._ears, self._eyes = ears, eyes
+        self._gaze = Gaze()
         self._watchdog_s = watchdog_s
         self._sleep_after_s = sleep_after_s
         self._dormant_since: float | None = None
@@ -48,7 +61,7 @@ class Animator(Body):
         self._heard_at: float | None = None
         self._identify_at: float | None = None
         self._linked = False
-        self._loop: asyncio.Task[None] | None = None
+        self._loops: list[asyncio.Task[None]] = []
         self.lost = False
 
     # Intents, from the network loop: they only update the state.
@@ -87,8 +100,15 @@ class Animator(Body):
         silent = self._heard_at is None or self._clock() - self._heard_at > self._watchdog_s
         return not self._linked or silent
 
+    @property
+    def awake(self) -> bool:
+        """Woken, linked and heard from: the head follows who speaks."""
+        return self._waking is Waking.AWAKE and not self.resting
+
     def target(self) -> Pose:
         now = self._clock()
+        if not self.awake:
+            self._gaze.reset()
         if self.resting:
             self._behavior, self._expression, self._beat_at = Behavior.IDLE, None, None
             current = REST
@@ -101,6 +121,7 @@ class Animator(Body):
                 expression=self._expression,
                 expression_age=now - self._expression_at,
                 beat_age=None if self._beat_at is None else now - self._beat_at,
+                gaze=self._gaze.at(now) if self.awake else AHEAD,
             )
         return current if self._identify_at is None else identify(current, now - self._identify_at)
 
@@ -117,14 +138,20 @@ class Animator(Body):
         return now - self._dormant_since >= self._sleep_after_s
 
     async def start(self) -> None:
-        self._loop = asyncio.create_task(self._animate(), name="reachy animation")
+        self._loops.append(asyncio.create_task(self._animate(), name="reachy animation"))
+        if self._ears is not None:
+            self._loops.append(asyncio.create_task(self._hear(self._ears), name="reachy ears"))
+            if self._eyes is not None:
+                self._loops.append(asyncio.create_task(self._look(self._eyes), name="reachy eyes"))
 
     async def close(self) -> None:
-        """P3: the loop stopped, the head lies down and the motors go off (a lost robot is released all the same)."""
-        if self._loop is not None:
-            self._loop.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._loop
+        """P3: the loops stopped, the head lies down and the motors go off (a lost robot is released all the same)."""
+        for loop in self._loops:
+            loop.cancel()
+        await asyncio.gather(*self._loops, return_exceptions=True)
+        if self._ears is not None:
+            with contextlib.suppress(Exception):
+                await self._ears.close()
         await self._robot.close()
 
     async def _animate(self) -> None:
@@ -145,6 +172,24 @@ class Animator(Body):
             self.lost = True
             with contextlib.suppress(Exception):
                 await self._robot.rest()  # whatever is left of it lies down, its motors off
+
+    async def _hear(self, ears: Ears) -> None:
+        """Awake, where the voice comes from; not while it speaks itself."""
+        while not self.lost:
+            await asyncio.sleep(1 / HEAR_HZ)
+            if self.awake and self._behavior is not Behavior.SPEAKING:
+                direction = await ears.voice()
+                if direction is not None and self.awake:
+                    self._gaze.heard(direction, self._clock())
+
+    async def _look(self, eyes: Eyes) -> None:
+        """Awake, the faces in sight, once a voice gave a direction."""
+        while not self.lost:
+            await asyncio.sleep(1 / LOOK_HZ)
+            if self.awake and self._gaze.listened:
+                faces = await eyes.faces()
+                if self.awake:
+                    self._gaze.saw(faces)
 
     def _postpone(self, by: float) -> None:
         """The wiggle and the perk asked while the head rose are shown once it is up, from their start."""

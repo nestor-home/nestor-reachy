@@ -2,9 +2,10 @@
 
 Idle, the microphone's state shows: asleep, the head is lowered and the antennas hang still; awake, the head is up and
 the antennas raised. Waking, whatever the attitude, the antennas flick up over `PERK_S`. Each attitude has its own
-motion (leaning in to listen, a wandering gaze while thinking, a sway while speaking), whatever the microphone; a speech
-beat is a short nod; an expression rises then fades back over `EXPRESSION_S`; identifying itself, it wiggles its
-antennas for `IDENTIFY_S`. Every pose is clamped to `LIMITS`.
+motion (leaning in to listen, a wandering gaze while thinking, a sway while speaking), whatever the microphone, around
+the direction it looks at (`gaze`: toward who speaks, see `gaze.py`); a speech beat is a short nod; an expression
+rises then fades back over `EXPRESSION_S`; identifying itself, it wiggles its antennas for `IDENTIFY_S`.
+Every pose is clamped to `LIMITS`.
 """
 
 import math
@@ -107,7 +108,9 @@ def pose(
     expression: Expression | None = None,
     expression_age: float = 0.0,
     beat_age: float | None = None,
+    gaze: tuple[float, float] = (0.0, 0.0),
 ) -> Pose:
+    """The pose at `t`; `gaze` (yaw, pitch, degrees) turns the whole of it, then it is clamped to `LIMITS`."""
     breath = math.sin(2 * math.pi * 0.25 * t)
     if behavior is Behavior.LISTENING:
         current = Pose(roll=4, pitch=-5, z=2 + breath, antennas=(-0.4, 0.4))
@@ -132,7 +135,7 @@ def pose(
     if expression is not None and expression_age < EXPRESSION_S:
         weight = math.sin(math.pi * expression_age / EXPRESSION_S)  # rises, then fades back
         current = _blend(current, _expression(expression, expression_age), weight)
-    return current.clamped()
+    return replace(current, yaw=current.yaw + gaze[0], pitch=current.pitch + gaze[1]).clamped()
 
 
 def identify(current: Pose, age: float) -> Pose:

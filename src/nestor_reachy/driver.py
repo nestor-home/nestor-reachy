@@ -11,6 +11,10 @@ configuration, `NESTOR_PAIRING_URI` by default), or by typing in Nestor the devi
 speaker with the SDK's recorded voice (`device_code.speech`) and logs. With a body, it wiggles its
 antennas when asked to identify itself. Its manifest names this package (`software`): given an updater,
 a person updates it from Nestor.
+
+Given its head `camera`, it films in the sessions a person opens in Nestor and for still pictures (`video.capture`),
+and reads pairing QR codes held up to it; no image leaves it otherwise. With `ears` (the microphone array's direction
+of arrival), the head turns toward who speaks while awake, then onto their face with `eyes`.
 """
 
 from collections.abc import Mapping
@@ -22,6 +26,7 @@ from nestor_satellite import (
     IDENTIFY,
     AudioSink,
     AudioSource,
+    Camera,
     Capability,
     Device,
     Manifest,
@@ -34,6 +39,7 @@ from nestor_satellite import (
 )
 
 from nestor_reachy.animator import Animator
+from nestor_reachy.gaze import Ears, Eyes
 from nestor_reachy.robot import SafeRobot
 
 MODEL = "reachy-mini"
@@ -57,6 +63,9 @@ class ReachySatellite:
         room: str,
         *,
         robot: SafeRobot | None,
+        camera: Camera | None = None,
+        ears: Ears | None = None,
+        eyes: Eyes | None = None,
         tokens: TokenStore | Path | str,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
@@ -72,9 +81,12 @@ class ReachySatellite:
     ) -> None:
         """`core` may be `None` when a pairing URI says where it is; `enrollment` is a pairing URI or an
         enrollment code (by default `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ`). Asleep for
-        `sleep_after_s`, the robot lies down and turns its motors off."""
+        `sleep_after_s`, the robot lies down and turns its motors off. `ears` and `eyes` turn the head: without a
+        robot, they are not read."""
         self._robot = robot
-        self.animator = Animator(robot, sleep_after_s=sleep_after_s) if robot is not None else None
+        self.animator = (
+            Animator(robot, sleep_after_s=sleep_after_s, ears=ears, eyes=eyes) if robot is not None else None
+        )
         self.satellite = Satellite(
             core,
             manifest(room, device_id=device_id, body=robot is not None),
@@ -84,6 +96,7 @@ class ReachySatellite:
             sink=sink,
             wake_word=wake_word,
             vad=vad,
+            camera=camera,
             enrollment=enrollment,
             locale=locale,
             updater=updater,

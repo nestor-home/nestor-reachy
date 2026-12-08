@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
+import numpy as np
 import pytest
+from nestor_satellite import PixelFormat
 
 from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
 from nestor_reachy.pose import SLEEP, travel_s
@@ -30,7 +32,7 @@ class Daemon:
                 self._answer(self.path == "/api/daemon/status")
 
             def do_POST(self) -> None:
-                self._answer(self.path == "/api/motors/set_mode/disabled")
+                self._answer(self.path in ("/api/motors/set_mode/disabled", "/api/media/acquire"))
 
             def _answer(self, known: bool) -> None:
                 asked.append(f"{self.command} {self.path}")
@@ -57,9 +59,23 @@ def daemon() -> Iterator[Daemon]:
     running.close()
 
 
+class FakeMedia:
+    """The daemon's media as the SDK serves them: the camera's latest image (BGR), and its intrinsics."""
+
+    def __init__(self, image: Any) -> None:
+        self.image = image
+        self.camera = SimpleNamespace(K=[[400.0, 0.0, 320.0], [0.0, 400.0, 120.0], [0.0, 0.0, 1.0]])
+
+    def get_frame(self) -> Any:
+        return self.image
+
+
 class FakeMini:
+    image: Any = None  # what the head camera gives
+
     def __init__(self, **options: Any) -> None:
         self.options = options
+        self.media = FakeMedia(self.image)
         self.calls: list[tuple[Any, ...]] = []
         self.exited = False
         self.gone = False  # the daemon gone: what closing calls (lie down, motors off, exit) raises
@@ -114,11 +130,15 @@ def sdk(monkeypatch: pytest.MonkeyPatch) -> list[FakeMini]:
 
 
 async def test_the_robot_is_driven_through_the_safety_policy(sdk: list[FakeMini], daemon: Daemon) -> None:
-    robot = await connect(daemon.url)
-    assert isinstance(robot, SafeRobot)
+    reachy = await connect(daemon.url)
+    assert reachy is not None
+    robot = reachy.robot
     [mini] = sdk
     assert (mini.options["port"], mini.options["spawn_daemon"]) == (urlsplit(daemon.url).port, False)
     assert mini.options["media_backend"] == "no_media", "the robot's sound card stays free for the satellite"
+    assert reachy.camera is None and reachy.eyes is None, "no camera unless asked"
+    assert reachy.ears is None, "no microphone array on this machine"
+    assert "POST /api/media/acquire" not in daemon.asked
 
     await robot.start()
     await robot.set_target(Pose(roll=99, antennas=(0.1, 0.2)))
@@ -166,3 +186,100 @@ async def test_the_daemon_cuts_the_motors_from_outside(daemon: Daemon) -> None:
     assert daemon.asked == ["POST /api/motors/set_mode/disabled"]
     assert not await stop(f"{daemon.url}elsewhere"), "something else answers on that port"
     assert not await stop("http://127.0.0.1:9")
+
+
+class FaceFinder:
+    """Pollen's face detector: the faces' noses at `noses`, in the image it is given; the widths it was given."""
+
+    def __init__(self, noses: list[tuple[float, float]]) -> None:
+        self.noses, self.widths = noses, []
+        self.broken = False
+
+    def detect(self, image: Any) -> list[Any]:
+        if self.broken:
+            raise RuntimeError("onnxruntime failed")
+        self.widths.append(image.shape[1])
+        return [SimpleNamespace(nose=nose) for nose in self.noses]
+
+
+async def test_with_a_camera_it_films_what_the_daemon_serves_and_finds_faces_on_the_device(
+    sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = np.random.default_rng(1).integers(0, 255, (240, 640, 3), dtype=np.uint8)
+    monkeypatch.setattr(FakeMini, "image", image)
+    finder = FaceFinder([(200.0, 60.0)])  # right of the centre, level with it, in an image half as wide
+    monkeypatch.setitem(sys.modules, "reachy_mini.vision.face_detector", SimpleNamespace(FaceDetector=lambda: finder))
+
+    reachy = await connect(daemon.url, camera=True)
+    assert reachy is not None and reachy.camera is not None and reachy.eyes is not None
+    [mini] = sdk
+    assert mini.options["media_backend"] == "default", "the daemon keeps the camera and serves it"
+    assert daemon.asked[:2] == ["GET /api/daemon/status", "POST /api/media/acquire"], "taken back if released"
+
+    frame = await reachy.camera.read()
+    assert (frame.width, frame.height, frame.format) == (640, 240, PixelFormat.BGR)
+    assert frame.pixels == image.tobytes()
+
+    [(yaw, pitch)] = await reachy.eyes.faces()
+    assert finder.widths == [320], "looked for in a smaller image"
+    assert yaw == pytest.approx(-math.degrees(math.atan(80 / 400))) and pitch == pytest.approx(0)
+    finder.broken = True
+    assert await reachy.eyes.faces() == [], "a detector that fails sees no one"
+    await reachy.robot.close()
+
+
+async def test_a_camera_that_gives_no_image_leaves_the_satellite_without_one(
+    sdk: list[FakeMini], daemon: Daemon
+) -> None:
+    reachy = await connect(daemon.url, camera=True)
+    assert reachy is not None and reachy.camera is None and reachy.eyes is None
+    await reachy.robot.start()  # the body is still there
+
+
+async def test_without_a_face_detector_the_camera_still_films(
+    sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(FakeMini, "image", np.zeros((240, 640, 3), dtype=np.uint8))
+    reachy = await connect(daemon.url, camera=True)
+    assert reachy is not None and reachy.camera is not None and reachy.eyes is None
+
+
+class FakeArray:
+    """The ReSpeaker's direction of arrival: `readings` in turn (an exception is raised)."""
+
+    def __init__(self, available: bool, readings: list[Any]) -> None:
+        self.available, self.readings, self.closed = available, readings, False
+
+    def get_DoA(self) -> Any:
+        reading = self.readings.pop(0)
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    def close(self) -> None:
+        self.closed = True
+
+
+async def test_the_microphone_arrays_direction_says_where_a_voice_is_from_the_head(
+    sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    array = FakeArray(True, [(0.0, True), (math.pi, True), (math.pi / 2, True), (math.pi / 2, False), None,
+                             OSError("usb"), (0.0, True)])  # fmt: skip
+    monkeypatch.setitem(sys.modules, "reachy_mini.media.audio_doa", SimpleNamespace(AudioDoA=lambda: array))
+    reachy = await connect(daemon.url)
+    assert reachy is not None and reachy.ears is not None
+    ears = reachy.ears
+    heard = [await ears.voice() for _ in range(7)]
+    assert heard == [90, -90, 0, None, None, None, 90], "left, right, ahead; no speech, no reading, a failed read"
+    await ears.close()
+    assert array.closed
+
+
+async def test_an_array_that_does_not_answer_gives_no_direction(
+    sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        sys.modules, "reachy_mini.media.audio_doa", SimpleNamespace(AudioDoA=lambda: FakeArray(False, []))
+    )
+    reachy = await connect(daemon.url)
+    assert reachy is not None and reachy.ears is None

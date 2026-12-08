@@ -41,6 +41,29 @@ nestor-reachy run --room bureau --enter-to-talk   # also an empty line wakes it,
 `--wake-word` takes a built-in model (`hey_jarvis`, `okay_nabu`, `hey_mycroft`, `alexa`) or the path
 to a microWakeWord JSON file. The Reachy Mini has no button of its own to wake it.
 
+## Looking at who speaks
+
+Awake, the head turns toward the voice, from the direction of arrival of the robot's microphone
+array, then settles on the speaker's face when it has a camera (`--camera`). The faces are found on
+the robot (Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for
+this. The head only turns (the body never does), within its usual limits and speed: it waits for a
+few readings that agree, ignores small changes, and keeps looking where the voice was when it stops.
+While it speaks, it does not follow voices (its own comes from its speaker). Asleep, it reads nothing
+and looks ahead. Without the array (the simulator, or the driver on another machine than the
+robot's USB), the head keeps its usual attitudes.
+
+## Camera
+
+With `--camera`, the head's camera becomes the satellite's: a person can watch it, take a still
+picture and call with video from Nestor, and pairing QR codes can be shown to it. Its images leave the
+robot only in the sessions Nestor opens. The daemon then keeps the camera and the sound card instead
+of releasing them; without `--camera`, the driver never reads the camera. A camera that gives no
+image (the headless simulator renders none) is left out, and the satellite runs without it.
+
+```bash
+nestor-reachy run --room salon --camera --input-device "Reachy Mini Audio" --output-device "Reachy Mini Audio"
+```
+
 ## On the Reachy Mini
 
 The robot's microphone array and speaker are one USB sound card, **Reachy Mini Audio**: on the Lite,
@@ -113,7 +136,7 @@ the SDK, both from PyPI. To test against local checkouts instead:
 uv sync
 uv run lefthook install      # pre-push: ruff, ty and the lock on the pushed files
 uv run ruff check && uv run ruff format --check && uv run ty check && uv run pytest
-uv run --no-dev --group live --extra reachy pytest -m live   # with a daemon running (robot or simulator)
+uv run --no-dev --group live --extra reachy pytest -m live tests/live   # with a daemon running (robot or simulator)
 ```
 
 ## License
