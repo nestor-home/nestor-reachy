@@ -2050,7 +2050,7 @@ live = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "nestor-satellite", extras = ["sounddevice"], marker = "extra == 'audio'" },
-    { name = "nestor-satellite", extras = ["voice"], specifier = ">=0.6,<0.7" },
+    { name = "nestor-satellite", extras = ["voice"], specifier = ">=0.7,<0.8" },
     { name = "reachy-mini", extras = ["mujoco"], marker = "extra == 'reachy'", specifier = "==1.15.1" },
 ]
 provides-extras = ["reachy", "audio"]
@@ -2074,7 +2074,7 @@ live = [
 
 [[package]]
 name = "nestor-satellite"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fluent-runtime" },
@@ -2083,9 +2083,9 @@ dependencies = [
     { name = "websockets", version = "15.0.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-13-nestor-reachy-reachy'" },
     { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c3/81/0330970142a368d55e49fe0833ce990f1b3482f6999fe5bec650d46b229c/nestor_satellite-0.6.0.tar.gz", hash = "sha256:17aa36c1942e4d1a03dddf3414fbf786d4b71bd69ed92fa685bd715c56472153", size = 468971, upload-time = "2026-11-16T22:55:12.033Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/db/bb529ec4686900e93bfdc86e52e1afdbdf155e98b66f3720a8e648887978/nestor_satellite-0.7.0.tar.gz", hash = "sha256:76303adf79778e9edffa138d87c1809a21cacae8085a50c38306e8792e1472a4", size = 597321, upload-time = "2026-12-08T09:41:12.931Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/d8/4a8729d9ca10547df5e1ce9fea3b7a4bfeb4764f638c83b9d39fce2e8e6f/nestor_satellite-0.6.0-py3-none-any.whl", hash = "sha256:eaf92a15ba962fa43eef89e519363a07f7750340aeda8597515bc441ddb221ed", size = 487715, upload-time = "2026-11-16T22:55:10.623Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/97/1ef2b48bf1864771c40b78d6029c147023673c7d5812b5d1f2535ed580b8/nestor_satellite-0.7.0-py3-none-any.whl", hash = "sha256:dd512c007600ccfc606d5f5076e8681f38da825e97757abd050bfe33a8926d3c", size = 618121, upload-time = "2026-12-08T09:41:11.412Z" },
 ]
 
 [package.optional-dependencies]
