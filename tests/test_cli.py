@@ -27,13 +27,31 @@ from nestor_satellite.detectors import MicroWakeWord
 
 from nestor_reachy import ReachySatellite, SafeRobot, cli
 
-from .doubles import RecordingRobot, laid_down
+from .doubles import RecordingRobot, laid_down, until
 
 
 @pytest.fixture(autouse=True)
 def no_pairing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PAIRING_URI, raising=False)
     monkeypatch.delenv(PAIRING_CODE, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Where the running drivers are listed, for this test alone."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path / f"nestor-reachy-{os.getuid()}"
+
+
+async def listed(drivers: Path) -> None:
+    """Until this process's driver is listed: its signal handlers are in place."""
+    await until((drivers / f"{os.getpid()}.pid").exists)
+
+
+async def risen(drivers: Path, motors: RecordingRobot) -> None:
+    """Until this process's driver is listed and has raised the robot's head."""
+    await listed(drivers)
+    await until(lambda: any(e[0] == "goto" for e in motors.events))
 
 
 def body(monkeypatch: pytest.MonkeyPatch, robot: RecordingRobot | None = None) -> list[str]:
@@ -159,20 +177,20 @@ async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(monkeypatch:
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n\n\n"))
 
     async def pressing(reachy: ReachySatellite) -> None:
-        await asyncio.sleep(0.1)
+        await until(lambda: len(pressed) == 5)
 
     await serve_until(monkeypatch, ["--enter-to-talk", "--lang", "en"], pressing)
     assert pressed == ["cancel", "wake", "cancel", "wake", "cancel"], "asleep a line wakes it, awake it cuts it off"
 
 
 async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, drivers: Path
 ) -> None:
     motors = RecordingRobot()
     body(monkeypatch, motors)
     monkeypatch.setattr(Satellite, "run", lambda self: asyncio.Event().wait())
     serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
-    await asyncio.sleep(0.2)
+    await risen(drivers, motors)
     os.kill(os.getpid(), signal.SIGTERM)
     with pytest.raises(asyncio.CancelledError):
         await serving
@@ -181,43 +199,36 @@ async def test_sigquit_cuts_the_motors_at_once_and_sigterm_stops_softly(
     motors = RecordingRobot()
     body(monkeypatch, motors)
     serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
-    await asyncio.sleep(0.2)
+    await risen(drivers, motors)
     os.kill(os.getpid(), signal.SIGQUIT)
-    await asyncio.sleep(0.1)
+    await until(lambda: "halted" in caplog.text)  # the log says the body stopped for good
     sent = len(motors.targets)
     assert motors.events[-1] == ("torque", False)
     await asyncio.sleep(0.1)
     assert len(motors.targets) == sent, "no motion after the emergency stop"
-    assert "halted" in caplog.text, "the log says the body stopped for good"
     serving.cancel()
     with pytest.raises(asyncio.CancelledError):
         await serving
     assert motors.events[-1] == ("torque", False) and "lie down" not in {e[0] for e in motors.events}, "never moved"
 
 
-async def test_a_second_stop_signal_while_it_lies_down_cuts_the_motors_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_second_stop_signal_while_it_lies_down_cuts_the_motors_at_once(
+    monkeypatch: pytest.MonkeyPatch, drivers: Path
+) -> None:
     motors = RecordingRobot()
     body(monkeypatch, motors)
     monkeypatch.setattr(Satellite, "run", lambda self: asyncio.Event().wait())
     serving = asyncio.create_task(cli.serve(cli.parse(["run", "--core", "http://h:8471", "--room", "salon"])))
-    await asyncio.sleep(0.2)
+    await risen(drivers, motors)
     motors.waits["lie down"] = asyncio.Event()
     os.kill(os.getpid(), signal.SIGINT)  # Ctrl-C: the head starts lying down
-    await asyncio.sleep(0.1)
+    await until(lambda: [e[0] for e in motors.events[-1:]] == ["lie down"])
     os.kill(os.getpid(), signal.SIGINT)  # Ctrl-C again
-    await asyncio.sleep(0.1)
-    assert motors.events[-1] == ("torque", False), "the motors off at once"
+    await until(lambda: motors.events[-1:] == [("torque", False)])  # the motors off at once, the head still lying down
     motors.waits["lie down"].set()
     with pytest.raises(asyncio.CancelledError):
         await serving
     assert motors.events[-1] == ("torque", False) and motors.closed
-
-
-@pytest.fixture(autouse=True)
-def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Where the running drivers are listed, for this test alone."""
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    return tmp_path / f"nestor-reachy-{os.getuid()}"
 
 
 async def test_stop_halts_the_drivers_of_its_daemon_and_nothing_else(
@@ -236,16 +247,15 @@ async def test_stop_halts_the_drivers_of_its_daemon_and_nothing_else(
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait()
     try:
-        await asyncio.sleep(0.2)
+        await listed(drivers)
         (drivers / f"{gone.pid}.pid").write_text("http://127.0.0.1:8000")  # a driver killed without cleaning up
         with (drivers / f"{bystander.pid}.pid").open("w") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
             other.write("http://127.0.0.1:8001")
             other.flush()
             told, cut_off = await cli.emergency_stop("http://localhost:8000/")  # the same daemon, spelt otherwise
-            await asyncio.sleep(0.1)
             assert (told, cut_off) == (1, True)
-            assert motors.events[-1] == ("torque", False), "the running driver halted"
+            await until(lambda: motors.events[-1:] == [("torque", False)])  # the running driver halted
             assert bystander.poll() is None, "the other program untouched"
             assert not (drivers / f"{gone.pid}.pid").exists(), "the leftover listing cleared"
     finally:

@@ -3,6 +3,7 @@
 import asyncio
 import math
 import struct
+from collections.abc import Callable
 from typing import Any
 
 from nestor_satellite import Behavior, SilenceSource
@@ -66,6 +67,14 @@ class RecordingRobot(Robot):
             await self.waits[name].wait()
         if self.clock is not None:
             self.clock.now += duration_s
+
+
+async def until(condition: Callable[[], bool], *, each: Callable[[], None] = lambda: None) -> None:
+    """Wait for `condition`, calling `each` between two looks (to move a clock on); fail after 5 s."""
+    async with asyncio.timeout(5):
+        while not condition():
+            each()
+            await asyncio.sleep(0.005)
 
 
 def laid_down(events: list[tuple[Any, ...]]) -> bool:
