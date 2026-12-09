@@ -21,14 +21,17 @@ under 95 %. The `reachy` extra (the Reachy Mini SDK) and the `dev` group cannot 
 
 ```text
 src/nestor_reachy/
-├── pose.py       pure body language: pose(behavior, t, waking, expression, beat, gaze) → Pose, identify wiggle, limits
+├── pose.py       pure body language: pose(behavior, t, engaged, expression, beat, gesture, gaze) → Pose,
+│                 identify wiggle, limits
 ├── gaze.py       Ears and Eyes ports, Gaze: toward the voice then the face, smoothed, dead zones, held (pure)
-├── animator.py   the satellite's Body: latest intents and waking state, identify, 30 Hz loop, watchdog → rest,
-│                 the senses read only while awake
+├── animator.py   the satellite's Body: latest intents and what engages it, identify, acknowledge, the assistant's
+│                 moves (`show`), 30 Hz loop, watchdog → rest, the senses read only while awake
+├── tools.py      the assistant's one tool (device.tools): emote (yes, no, an expression), through `show`
 ├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5), the Reachy Mini adapter, the head's senses
 │                 (ArrayEars, HeadCamera, HeadEyes), connect → Reachy, stop
 ├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite (with the head camera) + animator
-└── cli.py        nestor-reachy run (pairing, wake word, enter-to-talk, camera, emergency stop, audio devices) | stop
+└── cli.py        nestor-reachy run (pairing, own wake word before pairing, enter-to-talk, camera, emergency stop,
+                  audio devices) | stop
 tests/            pose, gaze and safety units, conformance with the robot mocked, live/ against a running daemon
 ```
 
@@ -39,12 +42,15 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
    `robot.py`): bounded speed, soft start, soft stop, emergency stop, motors off after a while
    asleep.
 2. **The watchdog is local.** The animation loop rests the robot when the link is down or the core
-   has been silent for 2 s; it never waits for the network to decide.
+   has been silent for 2 s; it never waits for the network to decide. A move the core asked for through a
+   tool counts as hearing from it while it is shown (the core waits for its result, silent; the tool's
+   timeout bounds it): a lost link still rests the robot at once.
 3. **One robot, one API.** The driver talks to the Reachy Mini daemon; the SDK's simulator serves the
    same API, and nothing in the driver tells them apart (no simulator branch, no flag). Never drive the
    motors outside `SafeRobot`.
 4. **Losing the robot never stops the satellite**: it keeps speaking and listening without a body.
-5. An intent never becomes a movement of a different kind (joy is never a displacement).
+5. An intent never becomes a movement of a different kind (joy is never a displacement). A tool asks the animator
+   for a move (`show`), never a motor: what the model calls goes through `pose` and `SafeRobot` like any intent.
 6. **The senses stay on the device.** The gaze turns the head only (never the body), as an offset on the attitude,
    through `SafeRobot` like any target; faces are found on the device. The camera is read only with `--camera`:
    its images leave the device only in the media sessions the core opens, through the SDK.

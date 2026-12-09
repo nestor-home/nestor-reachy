@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from nestor_satellite import Behavior, Expression, Waking
+from nestor_satellite import Behavior, Expression, Use
 
 from nestor_reachy import SPEEDS, Animator, SafeRobot, connect, pose
 from nestor_reachy.pose import EXPRESSION_S, REST_ANTENNAS
@@ -65,7 +65,7 @@ async def test_the_reachy_follows_the_intents(daemon: tuple[SafeRobot, Any]) -> 
     robot, mini = daemon
     animator = Animator(robot)
     animator.connected(True)
-    animator.waking(Waking.AWAKE)
+    animator.engaged(frozenset({Use.VOICE}))
     await animator.start()
     try:
         await sample(mini, 3.5, animator)  # the soft start, then up
@@ -94,7 +94,7 @@ async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_dow
         tilt, _, _ = await read(mini)
         assert tilt < 2, "at rest after the soft start"
 
-        asleep, awake = (pose(Behavior.IDLE, 0.0, waking=w) for w in (Waking.ASLEEP, Waking.AWAKE))
+        asleep, awake = (pose(Behavior.IDLE, 0.0, engaged=e) for e in (False, True))
         for _ in range(60):
             await robot.set_target(asleep)
             await asyncio.sleep(1 / 30)
@@ -134,7 +134,7 @@ async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_
         tilt, height, _ = await read(mini)
         assert tilt > 20 and height < -20, "lying on the body"
 
-        animator.waking(Waking.AWAKE)
+        animator.engaged(frozenset({Use.VOICE}))
         await sample(mini, 4.0, animator)
         tilt, _, spread = await read(mini)
         assert tilt < 8 and spread > 0.8, "up again, antennas raised"

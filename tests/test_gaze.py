@@ -10,11 +10,11 @@ import random
 from collections.abc import AsyncIterator, Callable
 
 import pytest
-from nestor_satellite import Behavior, Waking
+from nestor_satellite import Behavior, Use
 
 from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot
 
-from .doubles import RecordingRobot, until
+from .doubles import RecordingRobot, heartbeat, until
 
 
 class Room:
@@ -56,19 +56,13 @@ async def room() -> AsyncIterator[tuple[Animator, Room]]:
     room = Room(robot)
     animator = Animator(SafeRobot(robot), ears=RoomEars(room), eyes=RoomEyes(room))
     animator.connected(True)
-    animator.waking(Waking.AWAKE)
+    animator.engaged(frozenset({Use.VOICE}))
     animator.behavior(Behavior.LISTENING)
     beating = asyncio.create_task(heartbeat(animator))
     await animator.start()
     yield animator, room
     beating.cancel()
     await animator.close()
-
-
-async def heartbeat(animator: Animator) -> None:
-    while True:
-        animator.heartbeat()
-        await asyncio.sleep(0.1)
 
 
 async def settled(room: Room, yaw: float, pitch: float | None = None) -> None:
@@ -128,7 +122,7 @@ async def test_asleep_nothing_is_read_and_the_head_looks_ahead(room: tuple[Anima
     animator, people = room
     people.voice = 15
     await settled(people, 15)
-    animator.waking(Waking.ASLEEP)
+    animator.engaged(frozenset())
     await asyncio.sleep(0.3)  # a reading in flight lands
     heard = people.heard
     await settled(people, 0)
@@ -137,7 +131,7 @@ async def test_asleep_nothing_is_read_and_the_head_looks_ahead(room: tuple[Anima
     assert abs(people.robot.at.yaw) < 1
 
     people.voice = None
-    animator.waking(Waking.AWAKE)
+    animator.engaged(frozenset({Use.VOICE}))
     await held(people, 0)  # woken again, it looks ahead until someone speaks
 
 
@@ -156,7 +150,7 @@ async def test_without_the_arrays_direction_the_head_keeps_its_attitude() -> Non
     people.faces = [(15, -10)]
     animator = Animator(SafeRobot(robot), eyes=RoomEyes(people))  # a camera, but no direction of arrival
     animator.connected(True)
-    animator.waking(Waking.AWAKE)
+    animator.engaged(frozenset({Use.VOICE}))
     animator.behavior(Behavior.LISTENING)
     beating = asyncio.create_task(heartbeat(animator))
     await animator.start()

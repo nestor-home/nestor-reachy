@@ -23,10 +23,7 @@ from nestor_satellite import (
     PairingFailed,
     PatternCamera,
     Satellite,
-    Waking,
-    detectors,
 )
-from nestor_satellite.detectors import MicroWakeWord
 
 from nestor_reachy import Reachy, ReachySatellite, SafeRobot, cli
 
@@ -166,27 +163,22 @@ def test_main_runs_until_interrupted(monkeypatch: pytest.MonkeyPatch) -> None:
     cli.main(["run", "--core", "http://h:8471", "--room", "salon", "-v"])
 
 
-async def test_it_wakes_on_hey_jarvis_and_reports_speech_in_the_room_by_default(
+async def test_it_listens_for_the_households_word_and_reports_speech_in_the_room_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reachy = await serve_until(monkeypatch, [])
     assert {AUDIO_CAPTURE, SPEECH_ACTIVITY} <= reachy.satellite.manifest.names, "it hears the room while asleep (W7)"
-    assert reachy.satellite.waking is Waking.ASLEEP
+    assert reachy.satellite.hears_words, "the word Nestor gives it"
+    assert not reachy.satellite.engaged, "at rest until woken"
 
 
-def test_its_word_and_threshold_are_set_on_its_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    made: list[tuple[str, float | None]] = []
-
-    class Word(MicroWakeWord):
-        def __init__(self, model: str, *, threshold: float | None = None) -> None:
-            made.append((model, threshold))
-            super().__init__(model, threshold=threshold)
-
-    monkeypatch.setattr(detectors, "MicroWakeWord", Word)
-    asyncio.run(serve_until(monkeypatch, ["--wake-word", "okay_nabu", "--wake-threshold", "0.8"]))
-    assert made == [("okay_nabu", 0.8)]
-    with pytest.raises(SystemExit, match="no wake word model"):
-        cli.main(["run", "--core", "http://h:8471", "--room", "salon", "--wake-word", "hey_nestor"])
+def test_its_own_word_before_pairing_is_checked_on_its_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    asyncio.run(serve_until(monkeypatch, ["--wake-word", "Reachy", "--wake-variants", "Richie"]))
+    with pytest.raises(SystemExit, match="go with --wake-word"):
+        cli.main(["run", "--core", "http://h:8471", "--room", "salon", "--wake-variants", "Richie"])
+    with pytest.raises(SystemExit, match="from 0 to 1"):
+        cli.main(["run", "--core", "http://h:8471", "--room", "salon", "--wake-word", "Reachy",
+                  "--wake-sensitivity", "2"])  # fmt: skip
 
 
 async def test_with_enter_to_talk_each_line_wakes_it_or_cuts_it_off(monkeypatch: pytest.MonkeyPatch) -> None:

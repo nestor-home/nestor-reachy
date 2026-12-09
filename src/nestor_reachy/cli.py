@@ -7,10 +7,11 @@
     nestor-reachy stop                       # emergency stop: the motors off at once
 
 Reachy has no screen: give it the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or
-type in Nestor the code it says on its speaker (and logs). Its microphone goes to Nestor only once woken: by its word
-("hey jarvis" unless `--wake-word` says otherwise), heard on the device, or by Enter with `--enter-to-talk` (an empty
-line wakes it, another cuts it off). The voice goes through the machine's default microphone and speaker (`audio`
-extra), or the PortAudio devices named by `--input-device` and `--output-device` (the robot's own: "Reachy Mini Audio").
+type in Nestor the code it says on its speaker (and logs). Its microphone goes to Nestor only once woken: by the
+household's word, which Nestor gives it and it hears on the device (`--wake-word` only until then), or by Enter with
+`--enter-to-talk` (an empty line wakes it, another cuts it off). The voice goes through the machine's default
+microphone and speaker (`audio` extra), or the PortAudio devices named by `--input-device` and `--output-device` (the
+robot's own: "Reachy Mini Audio").
 
 It drives the robot behind the Reachy Mini daemon (`--daemon`), under the safety policy of `nestor_reachy.robot`
 (bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep). Without a robot, the SDK's
@@ -68,7 +69,7 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--camera", action="store_true", help="the head's camera for Nestor's sessions, and faces to look at"
     )
     run.add_argument("--token-file", help="where the token is kept (default: ~/.config/nestor-reachy/<id>.json)")
-    sdk.add_audio_arguments(run, wake_word="hey_jarvis")
+    sdk.add_audio_arguments(run)
     run.add_argument(
         "--managed", action="store_true", help="a person can update it from Nestor (from PyPI, into this environment)"
     )
@@ -200,7 +201,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
         try:
             asyncio.run(serve(args))
-        except (InvalidEnrollment, ValueError, RuntimeError) as error:  # also an unknown wake word, a missing extra
+        except (InvalidEnrollment, ValueError, RuntimeError) as error:  # also bad wake options, a missing extra
             sys.exit(f"nestor-reachy: {error}")
         except PairingFailed:
             sys.exit(1)  # already said why, in the log

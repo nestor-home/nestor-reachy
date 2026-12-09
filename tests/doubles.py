@@ -9,7 +9,7 @@ from typing import Any
 from nestor_satellite import Behavior, SilenceSource
 
 from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
-from nestor_reachy.pose import SLEEP
+from nestor_reachy.pose import RATE_HZ, SLEEP
 
 
 class Clock:
@@ -75,6 +75,39 @@ async def until(condition: Callable[[], bool], *, each: Callable[[], None] = lam
         while not condition():
             each()
             await asyncio.sleep(0.005)
+
+
+async def heartbeat(animator: Animator) -> None:
+    """A core that keeps speaking: the watchdog never rests the robot."""
+    while True:
+        animator.heartbeat()
+        await asyncio.sleep(0.1)
+
+
+def on_the_clock(clock: Clock) -> tuple[RecordingRobot, Animator]:
+    """A recording robot whose motions take their time on `clock`, and its animator, linked to the core."""
+    motors = RecordingRobot(clock=clock)
+    animator = Animator(SafeRobot(motors, clock=clock), clock=clock)
+    animator.connected(True)
+    return motors, animator
+
+
+def frames(clock: Clock, *, heard: Animator | None = None) -> Callable[[], None]:
+    """Each call moves `clock` on by a frame; with `heard`, a core that keeps speaking to it meanwhile."""
+
+    def frame() -> None:
+        clock.now += 1 / RATE_HZ
+        if heard is not None:
+            heard.heartbeat()
+
+    return frame
+
+
+def reach(poses: list[Pose]) -> float:
+    """How far the head turned or tilted over these poses, in degrees."""
+    return max(
+        max(p.pitch for p in poses) - min(p.pitch for p in poses), max(p.yaw for p in poses) - min(p.yaw for p in poses)
+    )
 
 
 def laid_down(events: list[tuple[Any, ...]]) -> bool:
