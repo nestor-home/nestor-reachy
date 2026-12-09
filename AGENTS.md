@@ -42,7 +42,9 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
    `robot.py`): bounded speed, soft start, soft stop, emergency stop, motors off after a while
    asleep.
 2. **The watchdog is local.** The animation loop rests the robot when the link is down or the core
-   has been silent for 2 s; it never waits for the network to decide.
+   has been silent for 2 s; it never waits for the network to decide. A move the core asked for through a
+   tool counts as hearing from it while it is shown (the core waits for its result, silent; the tool's
+   timeout bounds it): a lost link still rests the robot at once.
 3. **One robot, one API.** The driver talks to the Reachy Mini daemon; the SDK's simulator serves the
    same API, and nothing in the driver tells them apart (no simulator branch, no flag). Never drive the
    motors outside `SafeRobot`.

@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from nestor_satellite import TOOLS, Risk
 
-from nestor_reachy import Animator, ReachySatellite, SafeRobot
+from nestor_reachy import ReachySatellite, SafeRobot
 from nestor_reachy.tools import body_tools
 
-from .doubles import RecordingRobot, heartbeat, until
+from .doubles import Clock, RecordingRobot, frames, on_the_clock, reach, until
 
 
 def test_with_a_body_it_offers_its_moves_to_the_assistant_and_says_what_it_is(tmp_path: Path) -> None:
@@ -31,20 +31,19 @@ def test_with_a_body_it_offers_its_moves_to_the_assistant_and_says_what_it_is(tm
     [("nod", {}), ("shake_head", {}), ("emote", {"emotion": "joy"}), ("look_toward", {"direction": "left"})],
 )
 async def test_each_tool_moves_the_head_and_answers_once_it_is_done(name: str, arguments: dict[str, str]) -> None:
-    motors = RecordingRobot()
-    animator = Animator(SafeRobot(motors))
-    animator.connected(True)
+    clock = Clock()
+    motors, animator = on_the_clock(clock)
     tool = body_tools(animator).get(name)
     assert tool is not None
-    beating = asyncio.create_task(heartbeat(animator))
     await animator.start()
     try:
-        await until(lambda: bool(motors.targets))
+        await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
         sent = len(motors.targets)
-        answer = await tool.handler(arguments)
+        answering = asyncio.ensure_future(tool.handler(arguments))
+        await until(answering.done, each=frames(clock))
+        answer = answering.result()
         moved = motors.targets[sent:]
     finally:
-        beating.cancel()
         await animator.close()
     assert answer.startswith("The robot ")
-    assert len({(round(p.roll), round(p.pitch), round(p.yaw)) for p in moved}) > 3, "the head moved"
+    assert reach(moved) > 5, "the head moved"

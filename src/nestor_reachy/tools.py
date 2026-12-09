@@ -1,7 +1,8 @@
 """What the assistant can do with the robot's body (`device.tools`): offered to the model in the conversations that go
 through this robot, each a move the people in the room see. Every move is a target of the animator, through
 `SafeRobot` like any other (limits, speeds, emergency stop): a tool asks for a gesture, never drives a motor. A call
-returns once the move has been shown, or fails when the motors are off.
+returns once the move has been shown, or fails when it could not be shown to its end (motors off, link lost,
+another move in its place).
 """
 
 from typing import Any

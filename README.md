@@ -48,7 +48,8 @@ In the conversations that go through it, the assistant can move the robot: nod, 
 show an emotion (joy, excited, thoughtful, sigh, whisper, ahem) and look toward a direction (ahead,
 left, right, up, down) for a few seconds. Their descriptions tell the model it is a small robot in
 the room. Each move is a target like any other: within the same limits and speeds, and stopped by
-the emergency stop. A move answers once it has been shown, or fails when the motors are off.
+the emergency stop. A move answers once it has been shown, or fails when it could not be shown to
+its end: motors off, link lost, or another move in its place.
 
 ## Looking at who speaks
 

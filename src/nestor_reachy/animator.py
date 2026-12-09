@@ -8,7 +8,10 @@ to the core, and lowers once nothing does. Asked to identify itself, it wiggles 
 (a device waiting to be paired has no link yet). A quick action done for a person, it nods (`acknowledge`).
 
 The assistant moves it too, through its tools (`tools.py`): `show` a gesture, an expression or a glance, which returns
-once it has been shown. Each is a target like any other, through `SafeRobot`.
+once it has been shown, after the head has risen when it has to. Each is a target like any other, through `SafeRobot`.
+While the core waits for that result it may stay silent: a move it asked for counts as hearing from it, so the
+watchdog does not cut it (a move lasts seconds, and the tool's own timeout bounds the wait); a lost link still rests
+the robot at once, and the move fails, as it does when another move takes its place.
 
 The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
 closed (P3), nothing more once halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
@@ -25,6 +28,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from nestor_satellite import Behavior, Body, Expression, Use
 
@@ -48,6 +52,24 @@ logger = logging.getLogger(__name__)
 HEAR_HZ = 10  # direction of arrival readings per second, while awake
 LOOK_HZ = 4  # face detections per second, while awake
 
+type Shown = Gesture | Expression | Direction
+
+
+@dataclass(slots=True)
+class _Move:
+    """A gesture, an expression or a glance, from `at`. A `held` one is the robot's own (asked by the assistant, or
+    a nod for a done action): it waits for the head to rise. The core's expressions go with its words: never held."""
+
+    shown: Shown
+    at: float
+    held: bool
+
+    @property
+    def end(self) -> float:
+        if isinstance(self.shown, Gesture):
+            return self.at + self.shown.duration
+        return self.at + (EXPRESSION_S if isinstance(self.shown, Expression) else GLANCE_S)
+
 
 class Animator(Body):
     def __init__(
@@ -70,17 +92,14 @@ class Animator(Body):
         self._behavior = Behavior.IDLE
         self._uses: frozenset[Use] = frozenset()
         self._engaged_at: float | None = None
-        self._expression: Expression | None = None
-        self._expression_at = 0.0
-        self._gesture: Gesture | None = None
-        self._gesture_at = 0.0
-        self._glance: Direction | None = None
-        self._glance_at = 0.0
+        self._moves: dict[type[Shown], _Move] = {}  # the latest gesture, expression and glance
+        self._showing = 0  # moves asked by the assistant, still being shown
         self._beat_at: float | None = None
         self._heard_at: float | None = None
         self._identify_at: float | None = None
         self._linked = False
         self._loops: list[asyncio.Task[None]] = []
+        self._closed = False
         self.lost = False
 
     # Intents, from the network loop: they only update the state.
@@ -89,7 +108,7 @@ class Animator(Body):
         self._behavior = behavior
 
     def expression(self, expression: Expression, intensity: float) -> None:
-        self._expression, self._expression_at = expression, self._clock()
+        self._moves[Expression] = _Move(expression, self._clock(), held=False)
 
     def beat(self) -> None:
         self._beat_at = self._clock()
@@ -104,7 +123,7 @@ class Animator(Body):
             self._behavior = Behavior.IDLE  # they end with the microphone; its voice goes on speaking
 
     def acknowledge(self) -> None:
-        self._gesture, self._gesture_at = Gesture.NOD, self._clock()
+        self._moves[Gesture] = _Move(Gesture.NOD, self._clock(), held=True)
 
     def identify(self) -> None:
         self._identify_at = self._clock()
@@ -121,8 +140,8 @@ class Animator(Body):
 
     @property
     def resting(self) -> bool:
-        """The watchdog holds the robot at rest: no link, or a silent core."""
-        silent = self._heard_at is None or self._clock() - self._heard_at > self._watchdog_s
+        """The watchdog holds the robot at rest: no link, or a silent core (not while it waits for a move it asked)."""
+        silent = not self._showing and (self._heard_at is None or self._clock() - self._heard_at > self._watchdog_s)
         return not self._linked or silent
 
     @property
@@ -130,62 +149,67 @@ class Animator(Body):
         """Awake to the conversation, linked and heard from: the head follows who speaks."""
         return Use.VOICE in self._uses and not self.resting
 
-    async def show(self, shown: Gesture | Expression | Direction) -> None:
-        """The assistant's own move: a gesture, an expression or a glance, from now; returns once it has been shown
-        (later when the head first has to rise). Raises `RuntimeError` when the robot cannot move, or stops moving
-        before the end (an emergency stop, a lost robot)."""
-        now = self._clock()
-        if isinstance(shown, Gesture):
-            self._gesture, self._gesture_at = shown, now
-        elif isinstance(shown, Expression):
-            self._expression, self._expression_at = shown, now
-        else:
-            self._glance, self._glance_at = shown, now
-        while (left := self._showing(shown) - self._clock()) > 0:
-            if self.lost or self._robot.halted:
-                raise RuntimeError("the robot's motors are off: it cannot move now")
-            await asyncio.sleep(min(left, 1 / RATE_HZ))
-
-    def _showing(self, shown: Gesture | Expression | Direction) -> float:
-        """When what was shown ends, from its start (pushed back while the head rose)."""
-        if isinstance(shown, Gesture):
-            return self._gesture_at + shown.duration
-        if isinstance(shown, Expression):
-            return self._expression_at + EXPRESSION_S
-        return self._glance_at + GLANCE_S
+    async def show(self, shown: Shown) -> None:
+        """The assistant's own move: a gesture, an expression or a glance, from now; returns once it has been shown on
+        the robot (later when the head first has to rise). Raises `RuntimeError` when it is not shown to its end: the
+        motors are off (an emergency stop, a lost robot, the driver stopping), the link to the core is lost, or another
+        move took its place."""
+        move = self._moves[type(shown)] = _Move(shown, self._clock(), held=True)
+        self._showing += 1
+        try:
+            while not self._robot.holding or self._clock() < move.end:
+                if self.lost or self._closed or self._robot.halted:
+                    raise RuntimeError("the robot's motors are off: it cannot move now")
+                if not self._linked:
+                    raise RuntimeError("the link to the core was lost: the robot went back to rest")
+                if self._moves.get(type(shown)) is not move:
+                    raise RuntimeError("another move took its place before the end")
+                await asyncio.sleep(1 / RATE_HZ)
+        finally:
+            self._showing -= 1
 
     def target(self) -> Pose:
         now = self._clock()
         if not self.awake:
             self._gaze.reset()
         if self.resting:
-            self._behavior, self._expression, self._beat_at = Behavior.IDLE, None, None
-            self._gesture = self._glance = None
+            self._behavior, self._beat_at = Behavior.IDLE, None
+            self._moves.clear()
             current = REST
         else:
+            gesture, gesture_age = self._moving(Gesture, now)
+            expression, expression_age = self._moving(Expression, now)
+            glance, glance_age = self._moving(Direction, now)
             current = pose(
                 self._behavior,
                 now,
                 engaged=bool(self._uses),
                 engaged_age=None if self._engaged_at is None else now - self._engaged_at,
-                expression=self._expression,
-                expression_age=now - self._expression_at,
+                expression=expression,
+                expression_age=expression_age,
                 beat_age=None if self._beat_at is None else now - self._beat_at,
-                gesture=self._gesture,
-                gesture_age=now - self._gesture_at,
-                glance=self._glance,
-                glance_age=now - self._glance_at,
+                gesture=gesture,
+                gesture_age=gesture_age,
+                glance=glance,
+                glance_age=glance_age,
                 gaze=self._gaze.at(now) if self.awake else AHEAD,
             )
         return current if self._identify_at is None else identify(current, now - self._identify_at)
+
+    def _moving[S: Shown](self, kind: type[S], now: float) -> tuple[S | None, float]:
+        """The latest move of this kind, and its age."""
+        move = self._moves.get(kind)
+        if move is None or not isinstance(move.shown, kind):
+            return None, 0.0
+        return move.shown, now - move.at
 
     def dormant(self) -> bool:
         """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
         now = self._clock()
         identifying = self._identify_at is not None and now - self._identify_at < IDENTIFY_S
-        gesturing = self._gesture is not None and now - self._gesture_at < self._gesture.duration
+        gesturing = (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
         idle = self.resting or (not self._uses and self._behavior is Behavior.IDLE)
-        if not idle or identifying or gesturing:
+        if not idle or identifying or gesturing or self._showing:
             self._dormant_since = None
             return False
         if self._dormant_since is None:
@@ -201,6 +225,7 @@ class Animator(Body):
 
     async def close(self) -> None:
         """P3: the loops stopped, the head lies down and the motors go off (a lost robot is released all the same)."""
+        self._closed = True
         for loop in self._loops:
             loop.cancel()
         await asyncio.gather(*self._loops, return_exceptions=True)
@@ -247,11 +272,12 @@ class Animator(Body):
                     self._gaze.saw(faces)
 
     def _postpone(self, by: float) -> None:
-        """What was asked while the head rose is shown once it is up, from its start."""
+        """What the robot was asked to show while the head rose is shown once it is up, from its start; the core's
+        expressions went with its words, and are not held back."""
         if self._identify_at is not None:
             self._identify_at += by
         if self._engaged_at is not None:
             self._engaged_at += by
-        self._gesture_at += by
-        self._glance_at += by
-        self._expression_at += by
+        for move in self._moves.values():
+            if move.held:
+                move.at += by
