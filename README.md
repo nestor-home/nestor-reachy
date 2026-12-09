@@ -29,9 +29,10 @@ the room without sending a sound.
 
 | State | The robot |
 |---|---|
-| Asleep | head lowered, antennas down and still |
-| Woken | head up and antennas flicking up at once, while the microphone already goes to Nestor |
-| Listening, thinking, speaking | as Nestor says, asleep or awake (Nestor can speak to a sleeping robot) |
+| At rest | head lowered, antennas down and still |
+| In use | head up and antennas flicking up at once: woken (the microphone already goes to Nestor), in a call, watched through its camera, taking a picture, or moving for the assistant |
+| Listening, thinking, speaking | as Nestor says, in use or not (Nestor can speak to a robot at rest) |
+| A quick action done | a short nod, with the SDK's chime, instead of a spoken answer |
 
 ```bash
 nestor-reachy run --room salon --wake-word Reachy --wake-variants Ritchie   # only until Nestor gives its word
@@ -40,6 +41,14 @@ nestor-reachy run --room bureau --enter-to-talk   # also an empty line wakes it,
 
 `--wake-word`, `--wake-variants` and `--wake-sensitivity` apply only before pairing: once paired, the
 word is the household's. The Reachy Mini has no button of its own to wake it.
+
+## Moving for the assistant
+
+In the conversations that go through it, the assistant can move the robot: nod, shake its head,
+show an emotion (joy, excited, thoughtful, sigh, whisper, ahem) and look toward a direction (ahead,
+left, right, up, down) for a few seconds. Their descriptions tell the model it is a small robot in
+the room. Each move is a target like any other: within the same limits and speeds, and stopped by
+the emergency stop. A move answers once it has been shown, or fails when the motors are off.
 
 ## Looking at who speaks
 

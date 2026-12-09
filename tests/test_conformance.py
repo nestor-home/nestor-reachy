@@ -11,6 +11,7 @@ from nestor_satellite import (
     IDENTIFY,
     TEXT_DISPLAY,
     TEXT_INPUT,
+    TOOLS,
     VIDEO_CAPTURE,
     Camera,
     PairingMethod,
@@ -72,7 +73,8 @@ async def test_without_a_robot_it_is_still_a_conforming_voice_satellite() -> Non
     assert driver.reachy is not None
     manifest = driver.reachy.satellite.manifest
     assert {AUDIO_CAPTURE, AUDIO_PLAYBACK} <= manifest.names, "its microphone and speaker declare the audio"
-    assert not {EXPRESSION, HEAD_MOTION, IDENTIFY, TEXT_DISPLAY, TEXT_INPUT} & manifest.names, "no body, no screen"
+    body_or_screen = {EXPRESSION, HEAD_MOTION, IDENTIFY, TOOLS, TEXT_DISPLAY, TEXT_INPUT}
+    assert not body_or_screen & manifest.names, "no body, no screen"
     assert manifest.pairing_methods == (PairingMethod.SPEECH, PairingMethod.PROVISIONING), "it says its code"
     driver.reachy.halt()  # an emergency stop has no motors to cut: the voice satellite goes on
 
