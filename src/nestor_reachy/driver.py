@@ -2,9 +2,10 @@
 
 Without a robot (no daemon reachable), it is still a voice satellite: it then declares no motion. Its audio
 capabilities follow from the microphone and the speaker it is given; it has no screen, so no text. Its microphone
-goes to the core only once woken, by its `wake_word` heard on the device or by `satellite.wake()`; its `vad` tells
-the core when people speak in the room while it sleeps, without sending a sound. The body shows it: head lowered
-asleep, raised with antennas perked the moment it wakes.
+goes to the core only once woken, by the household's word that the core gives and its `wake` engines hear on the
+device (its own `wake_word` until then), or by `satellite.wake()`; its `vad` tells the core when people speak in the
+room while it sleeps, without sending a sound. The body shows it: head lowered asleep, raised with antennas perked the
+moment it wakes.
 
 Reachy has a speaker and no screen: it is paired with an enrollment code (a pairing URI given in its
 configuration, `NESTOR_PAIRING_URI` by default), or by typing in Nestor the device code it says on its
@@ -35,7 +36,8 @@ from nestor_satellite import (
     TokenStore,
     Updater,
     VoiceActivity,
-    WakeWord,
+    WakeEngines,
+    WakeSpec,
 )
 
 from nestor_reachy.animator import Animator
@@ -69,7 +71,8 @@ class ReachySatellite:
         tokens: TokenStore | Path | str,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
-        wake_word: WakeWord | None = None,
+        wake: WakeEngines | None = None,
+        wake_word: WakeSpec | None = None,
         vad: VoiceActivity | None = None,
         device_id: str | None = None,
         enrollment: str | None = None,
@@ -94,6 +97,7 @@ class ReachySatellite:
             body=self.animator,
             source=source,
             sink=sink,
+            wake=wake,
             wake_word=wake_word,
             vad=vad,
             camera=camera,

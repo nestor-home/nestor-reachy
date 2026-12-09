@@ -23,9 +23,9 @@ reachy-mini-daemon --sim --headless &
 ## Waking
 
 The microphone goes to Nestor only once the robot is woken; asleep, it sends silence. It wakes on
-"hey jarvis", heard on the device (microWakeWord, Apache-2.0), and its voice activity (Silero VAD)
-tells Nestor when people speak in the room without sending a sound. Nestor puts it back to sleep
-once it has answered.
+the household's word, which Nestor gives it with its variants and sensitivity, heard on the device
+(sherpa-onnx keyword spotting), and its voice activity (Silero VAD) tells Nestor when people speak in
+the room without sending a sound.
 
 | State | The robot |
 |---|---|
@@ -34,12 +34,12 @@ once it has answered.
 | Listening, thinking, speaking | as Nestor says, asleep or awake (Nestor can speak to a sleeping robot) |
 
 ```bash
-nestor-reachy run --room salon --wake-word okay_nabu --wake-threshold 0.8   # hey_jarvis by default
+nestor-reachy run --room salon --wake-word Reachy --wake-variants Ritchie   # only until Nestor gives its word
 nestor-reachy run --room bureau --enter-to-talk   # also an empty line wakes it, another cuts it off
 ```
 
-`--wake-word` takes a built-in model (`hey_jarvis`, `okay_nabu`, `hey_mycroft`, `alexa`) or the path
-to a microWakeWord JSON file. The Reachy Mini has no button of its own to wake it.
+`--wake-word`, `--wake-variants` and `--wake-sensitivity` apply only before pairing: once paired, the
+word is the household's. The Reachy Mini has no button of its own to wake it.
 
 ## Looking at who speaks
 
