@@ -132,13 +132,15 @@ def test_a_glance_turns_the_head_toward_its_own_side_in_place_of_the_gaze_then_b
     )
 
 
-def test_gestures_and_glances_are_drawn_within_the_motors_speed() -> None:
+def test_gestures_and_glances_are_drawn_within_the_motors_speed_whatever_the_attitude_and_gaze() -> None:
     frame = 1 / RATE_HZ
-    for shown in [*Gesture, *Direction]:
+    for behavior, gaze, shown in itertools.product(
+        (Behavior.IDLE, Behavior.SPEAKING, Behavior.THINKING), ((0, 0), (-20, -20), (20, 20)), [*Gesture, *Direction]
+    ):
         if isinstance(shown, Gesture):
-            frames = [pose(Behavior.IDLE, 0.0, engaged=True, gesture=shown, gesture_age=i * frame)
+            frames = [pose(behavior, 1.0 + i * frame, engaged=True, gaze=gaze, gesture=shown, gesture_age=i * frame)
                       for i in range(int(shown.duration * RATE_HZ) + 2)]  # fmt: skip
         else:
-            frames = [pose(Behavior.IDLE, 0.0, engaged=True, glance=shown, glance_age=i * frame)
+            frames = [pose(behavior, 1.0 + i * frame, engaged=True, gaze=gaze, glance=shown, glance_age=i * frame)
                       for i in range(int(GLANCE_S * RATE_HZ) + 2)]  # fmt: skip
-        assert all(travel_s(a, b) <= frame for a, b in itertools.pairwise(frames)), shown
+        assert all(travel_s(a, b) <= frame for a, b in itertools.pairwise(frames)), (behavior, gaze, shown)
