@@ -1915,7 +1915,7 @@ wheels = [
 
 [[package]]
 name = "nestor-home"
-version = "0.20.1"
+version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioimaplib" },
@@ -1923,6 +1923,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "fluent-runtime" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "mcp" },
     { name = "pydantic" },
     { name = "pypdf" },
@@ -1934,9 +1935,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0d/5a/d785a5a0a4874e039e538c77b05b18303cff86c81efad7b3499e78884de5/nestor_home-0.20.1.tar.gz", hash = "sha256:ce113d2e4fe94e5f31612983ac0998dfc34e7ac89ca2cf20576b408c8b5b8af5", size = 2203909, upload-time = "2026-12-08T13:27:59.408Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/03/d7/050e5af91935811cf902adcf54beaa8136215145af3d13351f46ac90e787/nestor_home-0.21.0.tar.gz", hash = "sha256:0f28472b010dfca248007bd6416db7b937d3fd5406ba32fe45857c701f17a328", size = 2246269, upload-time = "2026-12-09T11:37:19.037Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/61/139a835dce06edb2dcd911292924730698f328be85ce8d5a668003711251/nestor_home-0.20.1-py3-none-any.whl", hash = "sha256:fddd461fceceacbd58c30cfe90c7da99f37ecb819909a8f7fb2e894310a908b1", size = 2572704, upload-time = "2026-12-08T13:27:58.148Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/d6/8b440f49a7b46e9763d320e16f685c1735362f2e95d4f5da6e29fcc7fc87/nestor_home-0.21.0-py3-none-any.whl", hash = "sha256:9b3363cc36cc4590c71f87214c7ed3ee05023854b9763e1ca064f96ac25e91c8", size = 2626044, upload-time = "2026-12-09T11:37:17.319Z" },
 ]
 
 [package.optional-dependencies]
@@ -1994,7 +1995,7 @@ provides-extras = ["reachy", "audio"]
 [package.metadata.requires-dev]
 dev = [
     { name = "lefthook", specifier = "==2.3.2" },
-    { name = "nestor-home", extras = ["voice"], specifier = "==0.20.1" },
+    { name = "nestor-home", extras = ["voice"], specifier = "==0.21.0" },
     { name = "nestor-satellite", extras = ["qr"] },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.5.0" },

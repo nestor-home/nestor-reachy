@@ -50,7 +50,7 @@ dev = [
     "ruff==0.17.6",
     "ty==0.0.115",
     # The server's black-box conformance suite. Tests only: the driver never imports it.
-    "nestor-home[voice]==0.20.1",
+    "nestor-home[voice]==0.21.0",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.2",
     # The `reachy` extra's QR reader: the tests give the satellite a camera without the Reachy SDK.
