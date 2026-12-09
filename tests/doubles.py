@@ -77,6 +77,13 @@ async def until(condition: Callable[[], bool], *, each: Callable[[], None] = lam
             await asyncio.sleep(0.005)
 
 
+async def heartbeat(animator: Animator) -> None:
+    """A core that keeps speaking: the watchdog never rests the robot."""
+    while True:
+        animator.heartbeat()
+        await asyncio.sleep(0.1)
+
+
 def laid_down(events: list[tuple[Any, ...]]) -> bool:
     """The last calls of a soft stop: the head lies down, then the motors go off."""
     return [event[0] for event in events[-2:]] == ["lie down", "torque"] and events[-1] == ("torque", False)

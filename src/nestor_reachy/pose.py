@@ -1,24 +1,64 @@
 """Reachy Mini's body language: where the head and antennas are at time `t`, as a pure function.
 
-Idle, the microphone's state shows: asleep, the head is lowered and the antennas hang still; awake, the head is up and
-the antennas raised. Waking, whatever the attitude, the antennas flick up over `PERK_S`. Each attitude has its own
-motion (leaning in to listen, a wandering gaze while thinking, a sway while speaking), whatever the microphone, around
-the direction it looks at (`gaze`: toward who speaks, see `gaze.py`); a speech beat is a short nod; an expression
-rises then fades back over `EXPRESSION_S`; identifying itself, it wiggles its antennas for `IDENTIFY_S`.
-Every pose is clamped to `LIMITS`.
+Idle, whether anything occupies the device shows (the conversation, a call, a person watching, a picture, a tool): at
+rest, the head is lowered and the antennas hang still; engaged, the head is up and the antennas raised. Becoming
+engaged, whatever the attitude, the antennas flick up over `PERK_S`. Each attitude has its own motion (leaning in to
+listen, a wandering gaze while thinking, a sway while speaking), engaged or not, around the direction it looks at
+(`gaze`: toward who speaks, see `gaze.py`); a speech beat is a short nod; an expression rises then fades back over
+`EXPRESSION_S`; a gesture (a nod, a shake of the head) lasts its own `duration`; a glance turns the head toward a
+`Direction` for `GLANCE_S`, in place of the gaze; identifying itself, it wiggles its antennas for `IDENTIFY_S`.
+Every pose is clamped to `LIMITS`, and every gesture is drawn slower than `SPEEDS`.
 """
 
 import math
 from dataclasses import dataclass, replace
+from enum import StrEnum
 
-from nestor_satellite import Behavior, Expression, Waking
+from nestor_satellite import Behavior, Expression
 
 RATE_HZ = 30
 EXPRESSION_S = 1.6  # how long an expression lasts before the attitude takes over again
 BEAT_S = 0.25  # how long a speech accent lasts
 IDENTIFY_S = 2.0  # how long it wiggles its antennas when asked to make itself noticed
 PERK_S = 0.4  # how long its antennas flick up when it wakes
+GLANCE_S = 3.0  # how long it looks toward a direction before its gaze takes over again
+GLANCE_EASE_S = 0.4  # how long its head takes to turn toward the direction, and back
 REST_ANTENNAS = (-0.17, 0.17)  # rad, [right, left]
+
+
+class Gesture(StrEnum):
+    """A movement of the head that means something on its own."""
+
+    NOD = "nod"  # yes, or done: the head dips twice
+    SHAKE = "shake"  # no: the head turns from side to side
+
+    @property
+    def duration(self) -> float:
+        return _GESTURES[self][2] / _GESTURES[self][1]
+
+
+# Per gesture: its amplitude (degrees), frequency (Hz) and number of cycles. Peak speed, 2 pi amplitude frequency for
+# a shake and pi amplitude frequency for a nod, stays under `SPEEDS.angle_deg_s` (60 deg/s): about 50 deg/s.
+_GESTURES = {Gesture.NOD: (8.0, 2.0, 2), Gesture.SHAKE: (8.0, 1.0, 2)}
+
+
+class Direction(StrEnum):
+    """Where it can look, from its own point of view: its left is the viewer's right."""
+
+    AHEAD = "ahead"
+    LEFT = "left"
+    RIGHT = "right"
+    UP = "up"
+    DOWN = "down"
+
+    @property
+    def gaze(self) -> tuple[float, float]:
+        """(yaw, pitch) in degrees: yaw positive to its left, pitch positive down."""
+        return _DIRECTIONS[self]
+
+
+_DIRECTIONS = {Direction.AHEAD: (0.0, 0.0), Direction.LEFT: (18.0, 0.0), Direction.RIGHT: (-18.0, 0.0),
+               Direction.UP: (0.0, -12.0), Direction.DOWN: (0.0, 12.0)}  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,14 +143,19 @@ def pose(
     behavior: Behavior,
     t: float,
     *,
-    waking: Waking = Waking.ASLEEP,  # a welcomed device is asleep (W1)
-    woke_age: float | None = None,
+    engaged: bool = False,  # a welcomed device is asleep and does nothing (W1)
+    engaged_age: float | None = None,
     expression: Expression | None = None,
     expression_age: float = 0.0,
     beat_age: float | None = None,
+    gesture: Gesture | None = None,
+    gesture_age: float = 0.0,
+    glance: Direction | None = None,
+    glance_age: float = 0.0,
     gaze: tuple[float, float] = (0.0, 0.0),
 ) -> Pose:
-    """The pose at `t`; `gaze` (yaw, pitch, degrees) turns the whole of it, then it is clamped to `LIMITS`."""
+    """The pose at `t`; `gaze` (yaw, pitch, degrees) turns the whole of it, or `glance` while it lasts, then it is
+    clamped to `LIMITS`."""
     breath = math.sin(2 * math.pi * 0.25 * t)
     if behavior is Behavior.LISTENING:
         current = Pose(roll=4, pitch=-5, z=2 + breath, antennas=(-0.4, 0.4))
@@ -119,13 +164,13 @@ def pose(
     elif behavior is Behavior.SPEAKING:
         sway = math.sin(2 * math.pi * 0.6 * t)
         current = Pose(roll=2 * sway, yaw=3 * sway, z=1, antennas=(-0.25 - 0.08 * sway, 0.25 - 0.08 * sway))
-    elif waking is Waking.ASLEEP:
+    elif not engaged:
         current = Pose(pitch=12, z=-4 + 0.5 * math.sin(2 * math.pi * 0.15 * t), antennas=(0.4, -0.4))
     else:
         current = Pose(pitch=-4, z=3 + 1.5 * breath, antennas=(-0.5 - 0.03 * breath, 0.5 + 0.03 * breath))
 
-    if woke_age is not None and 0 <= woke_age < PERK_S:  # just woken: the antennas flick up, whatever the attitude
-        perk = 0.4 * math.sin(math.pi * woke_age / PERK_S)
+    if engaged_age is not None and 0 <= engaged_age < PERK_S:  # just engaged: the antennas flick up, whatever
+        perk = 0.4 * math.sin(math.pi * engaged_age / PERK_S)
         current = replace(current, antennas=(current.antennas[0] - perk, current.antennas[1] + perk))
 
     if beat_age is not None and beat_age < BEAT_S:
@@ -135,6 +180,18 @@ def pose(
     if expression is not None and expression_age < EXPRESSION_S:
         weight = math.sin(math.pi * expression_age / EXPRESSION_S)  # rises, then fades back
         current = _blend(current, _expression(expression, expression_age), weight)
+
+    if gesture is not None and 0 <= gesture_age < gesture.duration:
+        amplitude, frequency, _ = _GESTURES[gesture]
+        phase = 2 * math.pi * frequency * gesture_age
+        if gesture is Gesture.NOD:
+            current = replace(current, pitch=current.pitch + amplitude * (1 - math.cos(phase)) / 2)
+        else:
+            current = replace(current, yaw=current.yaw + amplitude * math.sin(phase))
+
+    if glance is not None and 0 <= glance_age < GLANCE_S:
+        weight = min(1.0, glance_age / GLANCE_EASE_S, (GLANCE_S - glance_age) / GLANCE_EASE_S)
+        gaze = (gaze[0] + (glance.gaze[0] - gaze[0]) * weight, gaze[1] + (glance.gaze[1] - gaze[1]) * weight)
     return replace(current, yaw=current.yaw + gaze[0], pitch=current.pitch + gaze[1]).clamped()
 
 

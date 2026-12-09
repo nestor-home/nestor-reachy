@@ -23,7 +23,6 @@ from nestor_satellite import (
     PairingFailed,
     PatternCamera,
     Satellite,
-    Waking,
 )
 
 from nestor_reachy import Reachy, ReachySatellite, SafeRobot, cli
@@ -170,7 +169,7 @@ async def test_it_listens_for_the_households_word_and_reports_speech_in_the_room
     reachy = await serve_until(monkeypatch, [])
     assert {AUDIO_CAPTURE, SPEECH_ACTIVITY} <= reachy.satellite.manifest.names, "it hears the room while asleep (W7)"
     assert reachy.satellite.hears_words, "the word Nestor gives it"
-    assert reachy.satellite.waking is Waking.ASLEEP
+    assert not reachy.satellite.engaged, "at rest until woken"
 
 
 def test_its_own_word_before_pairing_is_checked_on_its_command(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,7 +2,7 @@
 
 import asyncio
 
-from nestor_satellite import Behavior, Expression, Waking
+from nestor_satellite import Behavior, Expression, Use
 
 from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
 from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, SLEEP, travel_s
@@ -38,7 +38,7 @@ async def test_waking_raises_the_head_in_about_a_third_of_a_second() -> None:
     clock, motors = Clock(), RecordingRobot()
     robot = SafeRobot(motors, clock=clock)
     await robot.start()
-    asleep, awake = (pose(Behavior.IDLE, 0.0, waking=w) for w in (Waking.ASLEEP, Waking.AWAKE))
+    asleep, awake = (pose(Behavior.IDLE, 0.0, engaged=e) for e in (False, True))
     for _ in range(30):
         clock.now += FRAME
         await robot.set_target(asleep)
@@ -131,7 +131,7 @@ async def test_asleep_for_a_while_it_lies_down_unpowered_and_rises_when_woken() 
     await asyncio.sleep(0.1)
     assert len(motors.targets) == sent, "lying down, nothing is sent"
 
-    animator.waking(Waking.AWAKE)
+    animator.engaged(frozenset({Use.VOICE}))
 
     def frame() -> None:
         clock.now += FRAME
@@ -144,7 +144,7 @@ async def test_asleep_for_a_while_it_lies_down_unpowered_and_rises_when_woken() 
     assert len(motors.targets) > sent, "then the gestures, from rest"
 
 
-def test_identifying_or_speaking_keeps_a_sleeping_robot_up() -> None:
+def test_identifying_nodding_or_speaking_keeps_a_sleeping_robot_up() -> None:
     clock = Clock()
     animator = Animator(SafeRobot(RecordingRobot()), sleep_after_s=10, clock=clock)
     animator.connected(True)
@@ -160,6 +160,9 @@ def test_identifying_or_speaking_keeps_a_sleeping_robot_up() -> None:
     assert not animator.dormant(), "the time asleep counts again from now"
     clock.now += 10
     assert animator.dormant()
+    animator.heartbeat()
+    animator.acknowledge()
+    assert not animator.dormant(), "it rises to nod"
 
 
 def test_without_a_link_the_robot_stays_at_rest() -> None:
