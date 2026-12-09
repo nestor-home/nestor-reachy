@@ -7,7 +7,7 @@ import pytest
 from nestor_satellite import Behavior, Expression, Use
 
 from nestor_reachy import REST, Animator, SafeRobot, pose
-from nestor_reachy.pose import EXPRESSION_S, Direction, Gesture
+from nestor_reachy.pose import EXPRESSION_S, Gesture
 
 from .doubles import Clock, RecordingRobot, frames, linked, on_the_clock, reach, until
 
@@ -58,10 +58,8 @@ def test_a_quick_action_done_it_nods() -> None:
     assert animator.target().pitch > pose(Behavior.IDLE, clock.now, engaged=True).pitch + 4, "the head dips"
 
 
-@pytest.mark.parametrize("shown", [Gesture.NOD, Expression.JOY, Direction.LEFT])
-async def test_a_move_the_assistant_asks_for_returns_once_shown_on_the_robot(
-    shown: Gesture | Expression | Direction,
-) -> None:
+@pytest.mark.parametrize("shown", [Gesture.NOD, Gesture.SHAKE, Expression.JOY])
+async def test_a_move_the_assistant_asks_for_returns_once_shown_on_the_robot(shown: Gesture | Expression) -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
     await animator.start()
@@ -100,14 +98,17 @@ async def test_asked_while_the_head_rises_a_move_returns_once_shown_after_it() -
 
 async def test_a_move_lasts_while_the_core_waits_in_silence_but_a_lost_link_rests_the_robot_and_fails_it() -> None:
     clock = Clock()
-    motors, animator = on_the_clock(clock)
+    motors = RecordingRobot(clock=clock)
+    animator = Animator(SafeRobot(motors, clock=clock), watchdog_s=0.5, clock=clock)
+    animator.connected(True)
     await animator.start()
     try:
         await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        looking = asyncio.create_task(animator.show(Direction.LEFT))  # longer than the watchdog's patience
-        await until(looking.done, each=frames(clock))
-        looking.result()
-        assert max(p.yaw for p in motors.targets) > 15, "it looked to its left"
+        sent = len(motors.targets)
+        nodding = asyncio.create_task(animator.show(Gesture.NOD))  # longer than the watchdog's patience
+        await until(nodding.done, each=frames(clock))
+        nodding.result()
+        assert reach(motors.targets[sent:]) > 5, "it nodded to the end"
 
         animator.heartbeat()
         shaking = asyncio.create_task(animator.show(Gesture.SHAKE))
@@ -125,11 +126,11 @@ async def test_a_move_lasts_while_the_core_waits_in_silence_but_a_lost_link_rest
     [
         (Gesture.SHAKE, lambda animator: animator.acknowledge()),
         (Expression.JOY, lambda animator: animator.expression(Expression.SIGH, 1.0)),
-        (Direction.LEFT, lambda animator: asyncio.ensure_future(animator.show(Direction.RIGHT))),
+        (Gesture.NOD, lambda animator: asyncio.ensure_future(animator.show(Gesture.SHAKE))),
     ],
 )
 async def test_a_move_cut_short_by_another_says_so(
-    shown: Gesture | Expression | Direction, replace: Callable[[Animator], object]
+    shown: Gesture | Expression, replace: Callable[[Animator], object]
 ) -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
@@ -180,8 +181,8 @@ async def test_a_move_under_way_when_the_driver_stops_fails_at_once() -> None:
     motors, animator = on_the_clock(clock)
     await animator.start()
     await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-    looking = asyncio.create_task(animator.show(Direction.UP))
+    shaking = asyncio.create_task(animator.show(Gesture.SHAKE))
     await asyncio.sleep(0.05)
     await animator.close()
     with pytest.raises(RuntimeError, match="motors are off"):
-        await asyncio.wait_for(looking, 1)
+        await asyncio.wait_for(shaking, 1)

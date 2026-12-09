@@ -7,7 +7,7 @@ watching, a picture being taken, a tool running): it rises the moment something 
 to the core, and lowers once nothing does. Asked to identify itself, it wiggles its antennas for a moment, even at rest
 (a device waiting to be paired has no link yet). A quick action done for a person, it nods (`acknowledge`).
 
-The assistant moves it too, through its tools (`tools.py`): `show` a gesture, an expression or a glance, which returns
+The assistant moves it too, through its tools (`tools.py`): `show` a gesture or an expression, which returns
 once it has been shown, after the head has risen when it has to. Each is a target like any other, through `SafeRobot`.
 While the core waits for that result it may stay silent: a move it asked for counts as hearing from it, so the
 watchdog does not cut it (a move lasts seconds, and the tool's own timeout bounds the wait); a lost link still rests
@@ -35,11 +35,9 @@ from nestor_satellite import Behavior, Body, Expression, Use
 from nestor_reachy.gaze import AHEAD, Ears, Eyes, Gaze
 from nestor_reachy.pose import (
     EXPRESSION_S,
-    GLANCE_S,
     IDENTIFY_S,
     RATE_HZ,
     REST,
-    Direction,
     Gesture,
     Pose,
     identify,
@@ -52,12 +50,12 @@ logger = logging.getLogger(__name__)
 HEAR_HZ = 10  # direction of arrival readings per second, while awake
 LOOK_HZ = 4  # face detections per second, while awake
 
-type Shown = Gesture | Expression | Direction
+type Shown = Gesture | Expression
 
 
 @dataclass(slots=True)
 class _Move:
-    """A gesture, an expression or a glance, from `at`. A `held` one is the robot's own (asked by the assistant, or
+    """A gesture or an expression, from `at`. A `held` one is the robot's own (asked by the assistant, or
     a nod for a done action): it waits for the head to rise. The core's expressions go with its words: never held."""
 
     shown: Shown
@@ -66,9 +64,7 @@ class _Move:
 
     @property
     def end(self) -> float:
-        if isinstance(self.shown, Gesture):
-            return self.at + self.shown.duration
-        return self.at + (EXPRESSION_S if isinstance(self.shown, Expression) else GLANCE_S)
+        return self.at + (self.shown.duration if isinstance(self.shown, Gesture) else EXPRESSION_S)
 
 
 class Animator(Body):
@@ -92,7 +88,7 @@ class Animator(Body):
         self._behavior = Behavior.IDLE
         self._uses: frozenset[Use] = frozenset()
         self._engaged_at: float | None = None
-        self._moves: dict[type[Shown], _Move] = {}  # the latest gesture, expression and glance
+        self._moves: dict[type[Shown], _Move] = {}  # the latest gesture and expression
         self._showing = 0  # moves asked by the assistant, still being shown
         self._beat_at: float | None = None
         self._heard_at: float | None = None
@@ -150,7 +146,7 @@ class Animator(Body):
         return Use.VOICE in self._uses and not self.resting
 
     async def show(self, shown: Shown) -> None:
-        """The assistant's own move: a gesture, an expression or a glance, from now; returns once it has been shown on
+        """The assistant's own move: a gesture or an expression, from now; returns once it has been shown on
         the robot (later when the head first has to rise). Raises `RuntimeError` when it is not shown to its end: the
         motors are off (an emergency stop, a lost robot, the driver stopping), the link to the core is lost, or another
         move took its place."""
@@ -179,7 +175,6 @@ class Animator(Body):
         else:
             gesture, gesture_age = self._moving(Gesture, now)
             expression, expression_age = self._moving(Expression, now)
-            glance, glance_age = self._moving(Direction, now)
             current = pose(
                 self._behavior,
                 now,
@@ -190,8 +185,6 @@ class Animator(Body):
                 beat_age=None if self._beat_at is None else now - self._beat_at,
                 gesture=gesture,
                 gesture_age=gesture_age,
-                glance=glance,
-                glance_age=glance_age,
                 gaze=self._gaze.at(now) if self.awake else AHEAD,
             )
         return current if self._identify_at is None else identify(current, now - self._identify_at)

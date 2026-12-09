@@ -44,12 +44,12 @@ word is the household's. The Reachy Mini has no button of its own to wake it.
 
 ## Moving for the assistant
 
-In the conversations that go through it, the assistant can move the robot: nod, shake its head,
-show an emotion (joy, excited, thoughtful, sigh, whisper, ahem) and look toward a direction (ahead,
-left, right, up, down) for a few seconds. Their descriptions tell the model it is a small robot in
-the room. Each move is a target like any other: within the same limits and speeds, and stopped by
-the emergency stop. A move answers once it has been shown, or fails when it could not be shown to
-its end: motors off, link lost, or another move in its place.
+In the conversations that go through it, the assistant has one tool to move the robot, `emote`:
+yes (a nod), no (shaking its head), joy, excited, thoughtful, sigh, whisper or ahem. Its description
+tells the model it is a small robot in the room. The robot already looks at whoever speaks, and its
+volume is the SDK's own `volume` tool. Each move is a target like any other: within the same limits
+and speeds, and stopped by the emergency stop. A move answers once it has been shown, or fails when
+it could not be shown to its end: motors off, link lost, or another move in its place.
 
 ## Looking at who speaks
 

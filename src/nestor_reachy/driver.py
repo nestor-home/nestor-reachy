@@ -7,7 +7,7 @@ device (its own `wake_word` until then), or by `satellite.wake()`; its `vad` tel
 room while it sleeps, without sending a sound. The body shows what occupies it: head lowered at rest, raised with
 antennas perked the moment anything does (the conversation, a call, a person watching, a picture, a tool). A quick
 action done, it nods. With a body, the assistant can move it in the conversations that go through it
-(`device.tools`: nod, shake its head, show an emotion, look toward a direction).
+(`device.tools`: `emote`, a yes, a no or an emotion).
 
 Reachy has a speaker and no screen: it is paired with an enrollment code (a pairing URI given in its
 configuration, `NESTOR_PAIRING_URI` by default), or by typing in Nestor the device code it says on its

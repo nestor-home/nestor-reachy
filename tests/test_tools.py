@@ -9,7 +9,7 @@ from nestor_satellite import TOOLS, Risk
 from nestor_reachy import ReachySatellite, SafeRobot
 from nestor_reachy.tools import body_tools
 
-from .doubles import Clock, RecordingRobot, frames, on_the_clock, reach, until
+from .doubles import Clock, RecordingRobot, frames, on_the_clock, until
 
 
 def test_with_a_body_it_offers_its_moves_to_the_assistant_and_says_what_it_is(tmp_path: Path) -> None:
@@ -17,33 +17,31 @@ def test_with_a_body_it_offers_its_moves_to_the_assistant_and_says_what_it_is(tm
                              environ={})  # fmt: skip
     manifest = reachy.satellite.manifest
     assert TOOLS in manifest.names
-    assert {(t.name, t.risk) for t in manifest.tools} == {
-        (name, Risk.WRITE) for name in ("nod", "shake_head", "emote", "look_toward")
-    }
-    assert all("small desk robot" in t.description for t in manifest.tools), "the model knows it is a robot here"
+    assert [(t.name, t.risk) for t in manifest.tools] == [("emote", Risk.WRITE)]
+    (emote,) = manifest.tools
+    assert "small desk robot" in emote.description, "the model knows it is a robot here"
+    assert {"yes", "no", "joy", "ahem"} <= set(emote.parameters["properties"]["emotion"]["enum"])
 
     bodiless = ReachySatellite("http://h:8471", "salon", robot=None, tokens=tmp_path / "u.json", environ={})
     assert TOOLS not in bodiless.satellite.manifest.names and not bodiless.satellite.manifest.tools
 
 
-@pytest.mark.parametrize(
-    ("name", "arguments"),
-    [("nod", {}), ("shake_head", {}), ("emote", {"emotion": "joy"}), ("look_toward", {"direction": "left"})],
-)
-async def test_each_tool_moves_the_head_and_answers_once_it_is_done(name: str, arguments: dict[str, str]) -> None:
+@pytest.mark.parametrize(("emotion", "axis"), [("yes", "pitch"), ("no", "yaw"), ("joy", "roll")])
+async def test_emote_moves_the_head_and_answers_once_it_is_done(emotion: str, axis: str) -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
-    tool = body_tools(animator).get(name)
+    tool = body_tools(animator).get("emote")
     assert tool is not None
     await animator.start()
     try:
         await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
         sent = len(motors.targets)
-        answering = asyncio.ensure_future(tool.handler(arguments))
+        answering = asyncio.ensure_future(tool.handler({"emotion": emotion}))
         await until(answering.done, each=frames(clock))
         answer = answering.result()
         moved = motors.targets[sent:]
     finally:
         await animator.close()
     assert answer.startswith("The robot ")
-    assert reach(moved) > 5, "the head moved"
+    along = [getattr(p, axis) for p in moved]
+    assert max(along) - min(along) > 5, f"the head moved in {axis}"

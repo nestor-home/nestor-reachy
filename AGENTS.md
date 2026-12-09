@@ -21,12 +21,12 @@ under 95 %. The `reachy` extra (the Reachy Mini SDK) and the `dev` group cannot 
 
 ```text
 src/nestor_reachy/
-├── pose.py       pure body language: pose(behavior, t, engaged, expression, beat, gesture, glance, gaze) → Pose,
+├── pose.py       pure body language: pose(behavior, t, engaged, expression, beat, gesture, gaze) → Pose,
 │                 identify wiggle, limits
 ├── gaze.py       Ears and Eyes ports, Gaze: toward the voice then the face, smoothed, dead zones, held (pure)
 ├── animator.py   the satellite's Body: latest intents and what engages it, identify, acknowledge, the assistant's
 │                 moves (`show`), 30 Hz loop, watchdog → rest, the senses read only while awake
-├── tools.py      the assistant's tools (device.tools): nod, shake_head, emote, look_toward, each through `show`
+├── tools.py      the assistant's one tool (device.tools): emote (yes, no, an expression), through `show`
 ├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5), the Reachy Mini adapter, the head's senses
 │                 (ArrayEars, HeadCamera, HeadEyes), connect → Reachy, stop
 ├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite (with the head camera) + animator

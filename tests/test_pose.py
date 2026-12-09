@@ -6,11 +6,9 @@ from nestor_reachy import LIMITS, REST, Limits, Pose, pose
 from nestor_reachy.pose import (
     BEAT_S,
     EXPRESSION_S,
-    GLANCE_S,
     IDENTIFY_S,
     PERK_S,
     RATE_HZ,
-    Direction,
     Gesture,
     identify,
     travel_s,
@@ -75,11 +73,11 @@ def test_each_expression_has_its_own_gesture() -> None:
 def test_no_combination_leaves_the_motion_limits() -> None:
     for behavior in Behavior:
         for engaged in (False, True):
-            for expression, gesture, glance in itertools.product([None, *Expression], [None, *Gesture], Direction):
+            for expression, gesture in itertools.product([None, *Expression], [None, *Gesture]):
                 for i in range(40):
                     p = pose(behavior, i * 0.37, engaged=engaged, engaged_age=i * 0.02, expression=expression,
                              expression_age=i * 0.04, beat_age=(i % 10) * 0.03, gesture=gesture,
-                             gesture_age=i * 0.05, glance=glance, glance_age=i * 0.08, gaze=(15, -15))  # fmt: skip
+                             gesture_age=i * 0.05, gaze=(15, -15))  # fmt: skip
                     assert max(abs(p.roll), abs(p.pitch), abs(p.yaw)) <= LIMITS.angle_deg
                     assert abs(p.z) <= LIMITS.z_mm and all(abs(a) <= LIMITS.antenna_rad for a in p.antennas)
 
@@ -119,28 +117,11 @@ def test_a_nod_dips_the_head_and_a_shake_turns_it_then_the_attitude_comes_back()
         assert pose(Behavior.LISTENING, 1.0, engaged=True, gesture=gesture, gesture_age=gesture.duration) == base
 
 
-def test_a_glance_turns_the_head_toward_its_own_side_in_place_of_the_gaze_then_back() -> None:
-    def looking(direction: Direction, age: float) -> Pose:
-        return pose(Behavior.IDLE, 0.0, engaged=True, glance=direction, glance_age=age, gaze=(10, 0))
-
-    middle = GLANCE_S / 2
-    assert looking(Direction.LEFT, middle).yaw > 15 and looking(Direction.RIGHT, middle).yaw < -15
-    assert looking(Direction.UP, middle).pitch < looking(Direction.DOWN, middle).pitch
-    assert abs(looking(Direction.AHEAD, middle).yaw) < 1, "ahead whatever it looked at"
-    assert looking(Direction.RIGHT, GLANCE_S + 0.5) == pose(Behavior.IDLE, 0.0, engaged=True, gaze=(10, 0)), (
-        "the gaze again"
-    )
-
-
-def test_gestures_and_glances_are_drawn_within_the_motors_speed_whatever_the_attitude_and_gaze() -> None:
+def test_gestures_are_drawn_within_the_motors_speed_whatever_the_attitude_and_gaze() -> None:
     frame = 1 / RATE_HZ
-    for behavior, gaze, shown in itertools.product(
-        (Behavior.IDLE, Behavior.SPEAKING, Behavior.THINKING), ((0, 0), (-20, -20), (20, 20)), [*Gesture, *Direction]
+    for behavior, gaze, gesture in itertools.product(
+        (Behavior.IDLE, Behavior.SPEAKING, Behavior.THINKING), ((0, 0), (-20, -20), (20, 20)), Gesture
     ):
-        if isinstance(shown, Gesture):
-            frames = [pose(behavior, 1.0 + i * frame, engaged=True, gaze=gaze, gesture=shown, gesture_age=i * frame)
-                      for i in range(int(shown.duration * RATE_HZ) + 2)]  # fmt: skip
-        else:
-            frames = [pose(behavior, 1.0 + i * frame, engaged=True, gaze=gaze, glance=shown, glance_age=i * frame)
-                      for i in range(int(GLANCE_S * RATE_HZ) + 2)]  # fmt: skip
-        assert all(travel_s(a, b) <= frame for a, b in itertools.pairwise(frames)), (behavior, gaze, shown)
+        frames = [pose(behavior, 1.0 + i * frame, engaged=True, gaze=gaze, gesture=gesture, gesture_age=i * frame)
+                  for i in range(int(gesture.duration * RATE_HZ) + 2)]  # fmt: skip
+        assert all(travel_s(a, b) <= frame for a, b in itertools.pairwise(frames)), (behavior, gaze, gesture)
