@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0](https://github.com/nestor-home/nestor-reachy/compare/v0.7.0...v0.8.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* an expressive body: engaged, acknowledge, tools for the assistant, and the household's wake word ([#91](https://github.com/nestor-home/nestor-reachy/issues/91))
+
+### Features
+
+* an expressive body: engaged, acknowledge, tools for the assistant, and the household's wake word ([#91](https://github.com/nestor-home/nestor-reachy/issues/91)) ([3817077](https://github.com/nestor-home/nestor-reachy/commit/3817077e7f96c56095a082b4e4052ce27ab98a8e))
+
 ## [0.7.0](https://github.com/nestor-home/nestor-reachy/compare/v0.6.1...v0.7.0) (2026-12-08)
 
 
