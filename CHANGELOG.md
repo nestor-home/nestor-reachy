@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/nestor-home/nestor-reachy/compare/v0.8.0...v0.8.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** move to nestor-satellite 0.11 and nestor-home 0.22.1 ([#96](https://github.com/nestor-home/nestor-reachy/issues/96)) ([92002f9](https://github.com/nestor-home/nestor-reachy/commit/92002f9c637f3c75144d3397a46cc2a4f7465f2c))
+
 ## [0.8.0](https://github.com/nestor-home/nestor-reachy/compare/v0.7.0...v0.8.0) (2026-12-09)
 
 
