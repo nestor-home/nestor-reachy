@@ -13,7 +13,7 @@ authors = [{ name = "Mathis Lambert" }]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
-    "nestor-satellite[voice,wake]>=0.10,<0.11",
+    "nestor-satellite[voice,wake]>=0.11,<0.12",
 ]
 keywords = ["nestor", "satellite", "reachy mini", "robotics"]
 classifiers = [
@@ -50,7 +50,7 @@ dev = [
     "ruff==0.17.6",
     "ty==0.0.115",
     # The server's black-box conformance suite. Tests only: the driver never imports it.
-    "nestor-home[voice]==0.21.0",
+    "nestor-home[voice]==0.22.1",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.2",
     # The `reachy` extra's QR reader: the tests give the satellite a camera without the Reachy SDK.
