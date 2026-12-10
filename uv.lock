@@ -1,5 +1,5 @@
 version = 1
-revision = 2
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and extra != 'extra-13-nestor-reachy-reachy' and extra == 'group-13-nestor-reachy-dev'",
@@ -1987,7 +1987,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "nestor-satellite", extras = ["qr"], marker = "extra == 'reachy'" },
     { name = "nestor-satellite", extras = ["sounddevice"], marker = "extra == 'audio'" },
-    { name = "nestor-satellite", extras = ["voice", "wake"], specifier = ">=0.10,<0.11" },
+    { name = "nestor-satellite", extras = ["voice", "wake"], specifier = ">=0.11,<0.12" },
     { name = "reachy-mini", marker = "extra == 'reachy'", specifier = "==1.15.1" },
 ]
 provides-extras = ["reachy", "audio"]
@@ -2012,7 +2012,7 @@ live = [
 
 [[package]]
 name = "nestor-satellite"
-version = "0.10.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fluent-runtime" },
@@ -2020,11 +2020,11 @@ dependencies = [
     { name = "jsonschema" },
     { name = "packaging" },
     { name = "websockets", version = "15.0.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-13-nestor-reachy-reachy'" },
-    { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-13-nestor-reachy-dev' or extra != 'extra-13-nestor-reachy-reachy'" },
+    { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/29/12/c619d56e39c9f96512ac1e68f20d00dfbca6a734939b7abcb6a19bb4b030/nestor_satellite-0.10.0.tar.gz", hash = "sha256:3de9ca32c5d2037ee6d4aebacdb5edd25cdf256a5e027dcc5604850c095f8703", size = 1724589, upload-time = "2026-12-09T11:55:46.298Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/ac/7ff0fc94320693673c99bec0b396c20dfad56357a10b60b58488afd514db/nestor_satellite-0.11.0.tar.gz", hash = "sha256:22775bee8f1a16f666719ac6b10315527b402a9d43ef0cb2e066bb4aed806ede", size = 1727207, upload-time = "2026-12-10T20:39:32.446Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/9c/0c690034ca3f8eb26f52594d47ee3cef1636922ca51feb4090a0a16f4266/nestor_satellite-0.10.0-py3-none-any.whl", hash = "sha256:ed0b5fec0f62004eb8e82d22cbafef76c7300c24093454c1d20b4fa6f36a8f44", size = 1751676, upload-time = "2026-12-09T11:55:45.069Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/54/ab4c94097d2fb3044be6dbd32f0c611738f545e86fbfcce14d6e360488f8/nestor_satellite-0.11.0-py3-none-any.whl", hash = "sha256:b0fb73f9559eefd7814a0cae92f2b8eb8534ae5c63e5a30a3e0066d5d25263eb", size = 1754688, upload-time = "2026-12-10T20:39:30.974Z" },
 ]
 
 [package.optional-dependencies]
@@ -2042,7 +2042,7 @@ wake = [
     { name = "av" },
     { name = "numpy" },
     { name = "onnxruntime", version = "1.27.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-13-nestor-reachy-reachy'" },
-    { name = "onnxruntime", version = "1.31.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-13-nestor-reachy-dev' or extra != 'extra-13-nestor-reachy-reachy'" },
+    { name = "onnxruntime", version = "1.31.1", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
     { name = "sherpa-onnx" },
 ]
 
@@ -2174,10 +2174,10 @@ resolution-markers = [
     "extra != 'extra-13-nestor-reachy-reachy' and extra != 'group-13-nestor-reachy-dev'",
 ]
 dependencies = [
-    { name = "flatbuffers" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "protobuf" },
+    { name = "flatbuffers", marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
+    { name = "numpy", marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
+    { name = "packaging", marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
+    { name = "protobuf", marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0e/f7/cecc0efeeea83bff2f7789ae1b80f27fa0f0210d6d9d66d1f0031a6b5e47/onnxruntime-1.31.1-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:96dd2564b10ea7153ad9c207e7cd8e5917cb3ba521e0e0a62ac03486fdc8d56c", size = 20882125, upload-time = "2026-10-26T19:26:16.256Z" },
