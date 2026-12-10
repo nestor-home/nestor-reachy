@@ -56,6 +56,8 @@ async def test_the_reachy_driver_conforms_and_its_head_follows_the_intents() -> 
         "keeps polling after a pending identify (I1)",
         "acknowledges intent.identify within 1 s",
         "pairs with the enrollment code of NESTOR_PAIRING_URI, no code typed (P3, P4)",
+        "gathers its WebRTC candidates with the servers the core gave it last, with its own credentials (R1)",
+        "makes its voice again with the servers of intent.ice while it rests (R1)",
     } <= checks
     assert driver.sink.played, "the core's voice reached the speaker"
     assert max(p.antennas[1] - p.antennas[0] for p in robot.targets) > 1.0, "the expression moved the antennas"
