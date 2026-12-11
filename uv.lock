@@ -1915,7 +1915,7 @@ wheels = [
 
 [[package]]
 name = "nestor-home"
-version = "0.22.1"
+version = "0.22.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioimaplib" },
@@ -1935,9 +1935,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a0/32/967444755bc3b132e0cb2783f8773703bd3bbabc91802ff85540c38ed859/nestor_home-0.22.1.tar.gz", hash = "sha256:31dcddccd8ca99c1b0b60368fb02e2f9cafa6855fbbdcc9496172dea7930d31b", size = 2262163, upload-time = "2026-12-10T20:53:15.403Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/b9/c74ce4ed9d6fabedbd75fbc20889ce989d7d6ad03bc3befb11c156a06b01/nestor_home-0.22.3.tar.gz", hash = "sha256:e91a52b5485f7f0c0213534196f92e390d51267d2f81139c36eece1ff0ebf11a", size = 2266682, upload-time = "2026-12-10T23:25:57.429Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/4b/2005d1e9afacbad79692e8c49af9384e8190129e5e5b42f0fc8fd6cdbc9e/nestor_home-0.22.1-py3-none-any.whl", hash = "sha256:af7ce9c45c3db567fd70ee4f0a3bfe9a75e29b1e6b3db397bd92e7116f13c1ba", size = 2642227, upload-time = "2026-12-10T20:53:13.801Z" },
+    { url = "https://files.pythonhosted.org/packages/80/33/8edea0b40be51b3c12276b19859846d690caf088788bdeba7d33ad0ea69c/nestor_home-0.22.3-py3-none-any.whl", hash = "sha256:e2e394a4cf55b19c7a04d984d882b2222bf1e2ace0846c77a95e14008fa327a1", size = 2646469, upload-time = "2026-12-10T23:25:55.832Z" },
 ]
 
 [package.optional-dependencies]
@@ -1995,7 +1995,7 @@ provides-extras = ["reachy", "audio"]
 [package.metadata.requires-dev]
 dev = [
     { name = "lefthook", specifier = "==2.3.2" },
-    { name = "nestor-home", extras = ["voice"], specifier = "==0.22.1" },
+    { name = "nestor-home", extras = ["voice"], specifier = "==0.22.3" },
     { name = "nestor-satellite", extras = ["qr"] },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.5.0" },
