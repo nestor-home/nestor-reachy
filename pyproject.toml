@@ -30,7 +30,7 @@ classifiers = [
 [project.optional-dependencies]
 # The Reachy Mini SDK. Version pinned: the driver relies on its API. With the head camera (`--camera`), the
 # satellite also reads pairing QR codes (the SDK's `qr` extra).
-reachy = ["reachy-mini==1.15.1", "nestor-satellite[qr]"]
+reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]"]
 # The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 
