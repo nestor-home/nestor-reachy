@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 
 import pytest
-from nestor_satellite import Behavior, Expression, Use
+from nestor_satellite import Behavior, Expression, Meaning, Use
 
 from nestor_reachy import REST, Animator, SafeRobot, pose
 from nestor_reachy.pose import EXPRESSION_S, Gesture
@@ -46,16 +46,43 @@ def test_once_the_conversation_ends_it_stops_listening_but_a_voice_goes_on_speak
     assert animator.target() == pose(Behavior.SPEAKING, clock.now)
 
 
-def test_a_quick_action_done_it_nods() -> None:
+@pytest.mark.parametrize(
+    ("meaning", "gesture"),
+    [(Meaning.HEARD, Gesture.TILT), (Meaning.DONE, Gesture.NOD), (Meaning.FAILED, Gesture.SHAKE)],
+    ids=["heard, it tilts its head", "done, it nods", "no answer, it shakes its head"],
+)
+def test_it_shows_what_became_of_a_turn_with_its_gesture(meaning: Meaning, gesture: Gesture) -> None:
+    clock = Clock()
+    animator = linked(clock)
+    animator.engaged(VOICE)
+    animator.behavior(Behavior.THINKING)
+    clock.now += 1
+    animator.acknowledge(meaning)
+    clock.now += gesture.duration / 4
+    assert animator.target() == pose(Behavior.THINKING, clock.now, engaged=True, gesture=gesture,
+                                     gesture_age=gesture.duration / 4)  # fmt: skip
+    clock.now += gesture.duration
+    animator.heartbeat()
+    assert animator.target() == pose(Behavior.THINKING, clock.now, engaged=True), "then the attitude again"
+
+
+def test_still_at_work_it_tilts_its_head_only_once_a_gesture_is_over_but_an_outcome_cuts_in() -> None:
     clock = Clock()
     animator = linked(clock)
     animator.engaged(VOICE)
     clock.now += 1
-    animator.acknowledge()
+    animator.acknowledge(Meaning.DONE)
     clock.now += Gesture.NOD.duration / 4
+    animator.acknowledge(Meaning.HEARD)
     assert animator.target() == pose(Behavior.IDLE, clock.now, engaged=True, gesture=Gesture.NOD,
-                                     gesture_age=Gesture.NOD.duration / 4)  # fmt: skip
-    assert animator.target().pitch > pose(Behavior.IDLE, clock.now, engaged=True).pitch + 4, "the head dips"
+                                     gesture_age=Gesture.NOD.duration / 4), "the nod goes on"  # fmt: skip
+    animator.acknowledge(Meaning.FAILED)
+    clock.now += 0.1
+    assert animator.target().yaw - pose(Behavior.IDLE, clock.now, engaged=True).yaw > 3, "the shake cuts in"
+    clock.now += Gesture.SHAKE.duration
+    animator.heartbeat()
+    animator.acknowledge(Meaning.HEARD)
+    assert animator.target() == pose(Behavior.IDLE, clock.now, engaged=True, gesture=Gesture.TILT), "once it is over"
 
 
 @pytest.mark.parametrize("shown", [Gesture.NOD, Gesture.SHAKE, Expression.JOY])
@@ -124,7 +151,7 @@ async def test_a_move_lasts_while_the_core_waits_in_silence_but_a_lost_link_rest
 @pytest.mark.parametrize(
     ("shown", "replace"),
     [
-        (Gesture.SHAKE, lambda animator: animator.acknowledge()),
+        (Gesture.SHAKE, lambda animator: animator.acknowledge(Meaning.DONE)),
         (Expression.JOY, lambda animator: animator.expression(Expression.SIGH, 1.0)),
         (Gesture.NOD, lambda animator: asyncio.ensure_future(animator.show(Gesture.SHAKE))),
     ],

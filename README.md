@@ -32,7 +32,9 @@ the room without sending a sound.
 | At rest | head lowered, antennas down and still |
 | In use | head up and antennas flicking up at once: woken (the microphone already goes to Nestor), in a call, watched through its camera, taking a picture, or moving for the assistant |
 | Listening, thinking, speaking | as Nestor says, in use or not (Nestor can speak to a robot at rest) |
+| Heard, at work on it | a tilt of the head, antennas lifted, with the SDK's soft note (`--no-heard-cue`: the gesture alone) |
 | A quick action done | a short nod, with the SDK's chime, instead of a spoken answer |
+| No answer | a shake of the head, with the SDK's low tone, and no words |
 
 ```bash
 nestor-reachy run --room salon --wake-word Reachy --wake-variants Ritchie   # only until Nestor gives its word
