@@ -82,7 +82,9 @@ def test_still_at_work_it_tilts_its_head_only_once_a_gesture_is_over_but_an_outc
     clock.now += Gesture.SHAKE.duration
     animator.heartbeat()
     animator.acknowledge(Meaning.HEARD)
-    assert animator.target() == pose(Behavior.IDLE, clock.now, engaged=True, gesture=Gesture.TILT), "once it is over"
+    clock.now += Gesture.TILT.duration / 2
+    assert animator.target() == pose(Behavior.IDLE, clock.now, engaged=True, gesture=Gesture.TILT,
+                                     gesture_age=Gesture.TILT.duration / 2), "once it is over"  # fmt: skip
 
 
 @pytest.mark.parametrize("shown", [Gesture.NOD, Gesture.SHAKE, Expression.JOY])

@@ -124,8 +124,7 @@ class Animator(Body):
 
     def acknowledge(self, meaning: Meaning) -> None:
         now = self._clock()
-        under_way = (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
-        if meaning is Meaning.HEARD and under_way:
+        if meaning is Meaning.HEARD and self._gesturing(now):
             return  # still at work: no tilt over a gesture already shown
         self._moves[Gesture] = _Move(ACKNOWLEDGED[meaning], now, held=True)
 
@@ -197,6 +196,10 @@ class Animator(Body):
             )
         return current if self._identify_at is None else identify(current, now - self._identify_at)
 
+    def _gesturing(self, now: float) -> bool:
+        """A gesture is still being shown (or waits for the head to rise)."""
+        return (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
+
     def _moving[S: Shown](self, kind: type[S], now: float) -> tuple[S | None, float]:
         """The latest move of this kind, and its age."""
         move = self._moves.get(kind)
@@ -208,9 +211,8 @@ class Animator(Body):
         """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
         now = self._clock()
         identifying = self._identify_at is not None and now - self._identify_at < IDENTIFY_S
-        gesturing = (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
         idle = self.resting or (not self._uses and self._behavior is Behavior.IDLE)
-        if not idle or identifying or gesturing or self._showing:
+        if not idle or identifying or self._gesturing(now) or self._showing:
             self._dormant_since = None
             return False
         if self._dormant_since is None:
