@@ -30,7 +30,7 @@ classifiers = [
 [project.optional-dependencies]
 # The Reachy Mini SDK. Version pinned: the driver relies on its API. With the head camera (`--camera`), the
 # satellite also reads pairing QR codes (the SDK's `qr` extra).
-reachy = ["reachy-mini==1.15.1", "nestor-satellite[qr]"]
+reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]"]
 # The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 
@@ -66,14 +66,6 @@ live = [
 [tool.uv]
 # reachy-mini pins websockets < 16, the server needs >= 17: they never share an environment.
 conflicts = [[{ extra = "reachy" }, { group = "dev" }]]
-# The latest GStreamer plugin wheels (pulled by reachy-mini) skip CPython 3.12 on macOS and Windows; 1.28.7 has them.
-constraint-dependencies = [
-    "gstreamer-plugins==1.28.7",
-    "gstreamer-plugins-gpl==1.28.7",
-    "gstreamer-plugins-gpl-restricted==1.28.7",
-    "gstreamer-plugins-libs==1.28.7",
-    "gstreamer-plugins-restricted==1.28.7",
-]
 
 # reachy-mini needs PyGObject on Linux, published as sources only: their metadata is declared here so
 # that locking does not have to build them (the driver never uses them; the Reachy SDK does, on Linux).
