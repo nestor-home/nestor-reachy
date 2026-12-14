@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/nestor-home/nestor-reachy/compare/v0.8.1...v0.8.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update dependency reachy-mini to v1.16.0 ([#93](https://github.com/nestor-home/nestor-reachy/issues/93)) ([1bb0393](https://github.com/nestor-home/nestor-reachy/commit/1bb0393fee995575f623ae034a5bad25bfc4b472))
+
 ## [0.8.1](https://github.com/nestor-home/nestor-reachy/compare/v0.8.0...v0.8.1) (2026-12-10)
 
 
