@@ -101,14 +101,17 @@ def test_identifying_never_leaves_the_motion_limits() -> None:
             assert all(abs(a) <= LIMITS.antenna_rad for a in identify(start, i * 0.033).antennas)
 
 
-def test_a_nod_dips_the_head_and_a_shake_turns_it_then_the_attitude_comes_back() -> None:
+def test_a_tilt_leans_the_head_a_nod_dips_it_a_shake_turns_it_then_the_attitude_comes_back() -> None:
     base = pose(Behavior.LISTENING, 1.0, engaged=True)
 
     def during(gesture: Gesture) -> list[Pose]:
         return [pose(Behavior.LISTENING, 1.0, engaged=True, gesture=gesture, gesture_age=i * gesture.duration / 40)
                 for i in range(40)]  # fmt: skip
 
-    nod, shake = during(Gesture.NOD), during(Gesture.SHAKE)
+    tilt, nod, shake = during(Gesture.TILT), during(Gesture.NOD), during(Gesture.SHAKE)
+    assert all((p.pitch, p.yaw, p.z) == (base.pitch, base.yaw, base.z) for p in tilt)
+    assert max(p.roll for p in tilt) - base.roll > 6, "the head leans to one side"
+    assert max(spread(p) for p in tilt) - spread(base) > 0.4, "the antennas lift"
     assert all((p.roll, p.yaw, p.z, p.antennas) == (base.roll, base.yaw, base.z, base.antennas) for p in nod)
     assert max(p.pitch for p in nod) - base.pitch > 6, "the head dips"
     assert all((p.roll, p.pitch, p.z, p.antennas) == (base.roll, base.pitch, base.z, base.antennas) for p in shake)

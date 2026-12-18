@@ -2,7 +2,7 @@
 
 import asyncio
 
-from nestor_satellite import Behavior, Expression, Use
+from nestor_satellite import Behavior, Expression, Meaning, Use
 
 from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds, pose
 from nestor_reachy.pose import IDENTIFY_S, RATE_HZ, SLEEP, travel_s
@@ -161,7 +161,7 @@ def test_identifying_nodding_or_speaking_keeps_a_sleeping_robot_up() -> None:
     clock.now += 10
     assert animator.dormant()
     animator.heartbeat()
-    animator.acknowledge()
+    animator.acknowledge(Meaning.DONE)
     assert not animator.dormant(), "it rises to nod"
 
 
