@@ -5,9 +5,9 @@ rest, the head is lowered and the antennas hang still; engaged, the head is up a
 engaged, whatever the attitude, the antennas flick up over `PERK_S`. Each attitude has its own motion (leaning in to
 listen, a wandering gaze while thinking, a sway while speaking), engaged or not, around the direction it looks at
 (`gaze`: toward who speaks, see `gaze.py`); a speech beat is a short nod; an expression rises then fades back over
-`EXPRESSION_S`; a gesture (a nod, a shake of the head) lasts its own `duration`; identifying itself, it wiggles its
-antennas for `IDENTIFY_S`. Every pose is clamped to `LIMITS`. A gesture turns the head slowly enough that with the
-attitude's own motion, whatever the gaze holds, it is drawn slower than `SPEEDS`.
+`EXPRESSION_S`; a gesture (a tilt, a nod, a shake of the head) lasts its own `duration`; identifying itself, it
+wiggles its antennas for `IDENTIFY_S`. Every pose is clamped to `LIMITS`. A gesture turns the head slowly enough that
+with the attitude's own motion, whatever the gaze holds, it is drawn slower than `SPEEDS`.
 """
 
 import math
@@ -27,8 +27,9 @@ REST_ANTENNAS = (-0.17, 0.17)  # rad, [right, left]
 class Gesture(StrEnum):
     """A movement of the head that means something on its own."""
 
+    TILT = "tilt"  # heard, at work on it: the head tilts to one side and back, the antennas lift
     NOD = "nod"  # yes, or done: the head dips twice
-    SHAKE = "shake"  # no: the head turns from side to side
+    SHAKE = "shake"  # no, or no answer: the head turns from side to side
 
     @property
     def duration(self) -> float:
@@ -36,9 +37,10 @@ class Gesture(StrEnum):
 
 
 # Per gesture: its amplitude (degrees), frequency (Hz) and number of cycles. Peak speed, 2 pi amplitude frequency for
-# a shake and pi amplitude frequency for a nod, is about 44 deg/s: the attitudes sway under 12 deg/s on top, the sum
-# stays under `SPEEDS`.
-_GESTURES = {Gesture.NOD: (7.0, 2.0, 2), Gesture.SHAKE: (7.0, 1.0, 2)}
+# a shake and pi amplitude frequency for a nod or a tilt, is at most about 44 deg/s: the attitudes sway under 12 deg/s
+# on top, the sum stays under `SPEEDS`.
+_GESTURES = {Gesture.TILT: (8.0, 1.0, 1), Gesture.NOD: (7.0, 2.0, 2), Gesture.SHAKE: (7.0, 1.0, 2)}
+TILT_ANTENNAS = 0.3  # rad: how far each antenna lifts at the top of a tilt
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,8 +163,13 @@ def pose(
     if gesture is not None and 0 <= gesture_age < gesture.duration:
         amplitude, frequency, _ = _GESTURES[gesture]
         phase = 2 * math.pi * frequency * gesture_age
-        if gesture is Gesture.NOD:
-            current = replace(current, pitch=current.pitch + amplitude * (1 - math.cos(phase)) / 2)
+        rise = (1 - math.cos(phase)) / 2  # 0, up to 1, back to 0 each cycle
+        if gesture is Gesture.TILT:
+            right, left = current.antennas
+            lift = TILT_ANTENNAS * rise
+            current = replace(current, roll=current.roll + amplitude * rise, antennas=(right - lift, left + lift))
+        elif gesture is Gesture.NOD:
+            current = replace(current, pitch=current.pitch + amplitude * rise)
         else:
             current = replace(current, yaw=current.yaw + amplitude * math.sin(phase))
 

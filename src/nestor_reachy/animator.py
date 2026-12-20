@@ -5,7 +5,9 @@ when nothing (intent or audio) has been heard from it for `watchdog_s`, so a fro
 mid-gesture. The head shows whether anything occupies the device (`Body.engaged`: the conversation, a call, a person
 watching, a picture being taken, a tool running): it rises the moment something does, while the microphone already goes
 to the core, and lowers once nothing does. Asked to identify itself, it wiggles its antennas for a moment, even at rest
-(a device waiting to be paired has no link yet). A quick action done for a person, it nods (`acknowledge`).
+(a device waiting to be paired has no link yet). It shows what became of a turn without a word (`acknowledge`): heard
+and at work, it tilts its head and lifts its antennas (not over a gesture still under way: it may come again while the
+answer is slow); a quick action done, it nods; no answer, it shakes its head.
 
 The assistant moves it too, through its tools (`tools.py`): `show` a gesture or an expression, which returns
 once it has been shown, after the head has risen when it has to. Each is a target like any other, through `SafeRobot`.
@@ -30,7 +32,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from nestor_satellite import Behavior, Body, Expression, Use
+from nestor_satellite import Behavior, Body, Expression, Meaning, Use
 
 from nestor_reachy.gaze import AHEAD, Ears, Eyes, Gaze
 from nestor_reachy.pose import (
@@ -52,11 +54,13 @@ LOOK_HZ = 4  # face detections per second, while awake
 
 type Shown = Gesture | Expression
 
+ACKNOWLEDGED = {Meaning.HEARD: Gesture.TILT, Meaning.DONE: Gesture.NOD, Meaning.FAILED: Gesture.SHAKE}
+
 
 @dataclass(slots=True)
 class _Move:
     """A gesture or an expression, from `at`. A `held` one is the robot's own (asked by the assistant, or
-    a nod for a done action): it waits for the head to rise. The core's expressions go with its words: never held."""
+    an acknowledgement): it waits for the head to rise. The core's expressions go with its words: never held."""
 
     shown: Shown
     at: float
@@ -118,8 +122,11 @@ class Animator(Body):
         if Use.VOICE not in uses and self._behavior in (Behavior.LISTENING, Behavior.THINKING):
             self._behavior = Behavior.IDLE  # they end with the microphone; its voice goes on speaking
 
-    def acknowledge(self) -> None:
-        self._moves[Gesture] = _Move(Gesture.NOD, self._clock(), held=True)
+    def acknowledge(self, meaning: Meaning) -> None:
+        now = self._clock()
+        if meaning is Meaning.HEARD and self._gesturing(now):
+            return  # still at work: no tilt over a gesture already shown
+        self._moves[Gesture] = _Move(ACKNOWLEDGED[meaning], now, held=True)
 
     def identify(self) -> None:
         self._identify_at = self._clock()
@@ -189,6 +196,10 @@ class Animator(Body):
             )
         return current if self._identify_at is None else identify(current, now - self._identify_at)
 
+    def _gesturing(self, now: float) -> bool:
+        """A gesture is still being shown (or waits for the head to rise)."""
+        return (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
+
     def _moving[S: Shown](self, kind: type[S], now: float) -> tuple[S | None, float]:
         """The latest move of this kind, and its age."""
         move = self._moves.get(kind)
@@ -200,9 +211,8 @@ class Animator(Body):
         """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
         now = self._clock()
         identifying = self._identify_at is not None and now - self._identify_at < IDENTIFY_S
-        gesturing = (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
         idle = self.resting or (not self._uses and self._behavior is Behavior.IDLE)
-        if not idle or identifying or gesturing or self._showing:
+        if not idle or identifying or self._gesturing(now) or self._showing:
             self._dormant_since = None
             return False
         if self._dormant_since is None:

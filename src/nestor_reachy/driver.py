@@ -5,9 +5,10 @@ capabilities follow from the microphone and the speaker it is given; it has no s
 goes to the core only once woken, by the household's word that the core gives and its `wake` engines hear on the
 device (its own `wake_word` until then), or by `satellite.wake()`; its `vad` tells the core when people speak in the
 room while it sleeps, without sending a sound. The body shows what occupies it: head lowered at rest, raised with
-antennas perked the moment anything does (the conversation, a call, a person watching, a picture, a tool). A quick
-action done, it nods. With a body, the assistant can move it in the conversations that go through it
-(`device.tools`: `emote`, a yes, a no or an emotion).
+antennas perked the moment anything does (the conversation, a call, a person watching, a picture, a tool). It shows
+what became of a turn without a word: heard, a tilt of the head; a quick action done, a nod; no answer, a shake of the
+head; its speaker plays the SDK's short sound for each of `cues`. With a body, the assistant can move it in the
+conversations that go through it (`device.tools`: `emote`, a yes, a no or an emotion).
 
 Reachy has a speaker and no screen: it is paired with an enrollment code (a pairing URI given in its
 configuration, `NESTOR_PAIRING_URI` by default), or by typing in Nestor the device code it says on its
@@ -20,7 +21,7 @@ and reads pairing QR codes held up to it; no image leaves it otherwise. With `ea
 of arrival), the head turns toward who speaks while awake, then onto their face with `eyes`.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from nestor_satellite import (
@@ -33,6 +34,7 @@ from nestor_satellite import (
     Capability,
     Device,
     Manifest,
+    Meaning,
     Satellite,
     Software,
     TokenStore,
@@ -74,6 +76,7 @@ class ReachySatellite:
         tokens: TokenStore | Path | str,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
+        cues: Iterable[Meaning] = tuple(Meaning),
         wake: WakeEngines | None = None,
         wake_word: WakeSpec | None = None,
         vad: VoiceActivity | None = None,
@@ -88,7 +91,7 @@ class ReachySatellite:
         """`core` may be `None` when a pairing URI says where it is; `enrollment` is a pairing URI or an
         enrollment code (by default `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ`). Asleep for
         `sleep_after_s`, the robot lies down and turns its motors off. `ears` and `eyes` turn the head: without a
-        robot, they are not read."""
+        robot, they are not read. `cues`: the acknowledgements its speaker plays a sound for (all by default)."""
         self._robot = robot
         self.animator = (
             Animator(robot, sleep_after_s=sleep_after_s, ears=ears, eyes=eyes) if robot is not None else None
@@ -100,6 +103,7 @@ class ReachySatellite:
             body=self.animator,
             source=source,
             sink=sink,
+            cues=cues,
             wake=wake,
             wake_word=wake_word,
             vad=vad,
