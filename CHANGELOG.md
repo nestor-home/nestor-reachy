@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/nestor-home/nestor-reachy/compare/v0.8.2...v0.9.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* the robot shows what became of a turn ([#99](https://github.com/nestor-home/nestor-reachy/issues/99))
+
+### Features
+
+* the robot shows what became of a turn ([#99](https://github.com/nestor-home/nestor-reachy/issues/99)) ([a1e146a](https://github.com/nestor-home/nestor-reachy/commit/a1e146aee2efe69f10b9ad98d1405a1d075cb8ca))
+
 ## [0.8.2](https://github.com/nestor-home/nestor-reachy/compare/v0.8.1...v0.8.2) (2026-12-14)
 
 
