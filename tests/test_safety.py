@@ -10,7 +10,7 @@ from nestor_reachy.pose import (
     FULL,
     GESTURES,
     GLANCE,
-    IDENTIFY_S,
+    IDENTIFY,
     MIN_JERK_PEAK,
     RATE_HZ,
     SLEEP,
@@ -193,7 +193,7 @@ def test_identifying_nodding_or_speaking_keeps_a_sleeping_robot_up() -> None:
     animator.heartbeat()
     animator.identify()
     assert not animator.dormant(), "it wiggles first"
-    clock.now += IDENTIFY_S
+    clock.now += IDENTIFY.duration
     animator.behavior(Behavior.SPEAKING)
     assert not animator.dormant(), "Nestor speaks to it"
     animator.behavior(Behavior.IDLE)
@@ -280,12 +280,12 @@ def test_asked_to_identify_while_waiting_to_pair_it_wiggles_its_antennas_head_at
     animator.identify()
     poses = []
     for _ in range(20):
-        clock.now += IDENTIFY_S / 20 * 0.9
+        clock.now += IDENTIFY.duration / 20 * 0.9
         poses.append(animator.target())
     assert animator.resting, "no link yet: the watchdog keeps the head at rest"
     assert all((p.roll, p.pitch, p.yaw, p.z) == (REST.roll, REST.pitch, REST.yaw, REST.z) for p in poses)
     assert max(abs(p.antennas[1] - REST.antennas[1]) for p in poses) > 0.2
-    clock.now += IDENTIFY_S
+    clock.now += IDENTIFY.duration
     assert animator.target() == REST, "then still again"
 
 

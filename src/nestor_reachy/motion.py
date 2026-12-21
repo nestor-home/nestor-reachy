@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from nestor_reachy.pose import LOUDNESS_RATE, SLOW, Pose, Speeds, axes
+from nestor_reachy.pose import LOUDNESS_RATE, SLOW, Pose, Speeds, axes, per_axis
 
 ACCELERATE_S = 0.25  # the slow layer reaches its full speed in this time, and stops in as much
 SETTLE_S = 0.15  # near its goal, it closes 63 % of the gap in this time
@@ -22,7 +22,8 @@ class Follower:
     someone, an attitude changing) becomes a motion."""
 
     def __init__(self, at: Pose, speeds: Speeds = SLOW) -> None:
-        self._caps = (*(speeds.angle_deg_s,) * 3, speeds.z_mm_s, *(speeds.antenna_rad_s,) * 2)
+        self._caps = per_axis(speeds)
+        self._accels = [cap / ACCELERATE_S for cap in self._caps]
         self.reset(at)
 
     def reset(self, at: Pose) -> None:
@@ -30,23 +31,18 @@ class Follower:
         self._x = list(axes(at))
         self._v = [0.0] * 6
 
-    @property
-    def at(self) -> Pose:
-        return _pose(self._x)
-
     def step(self, goal: Pose, dt: float) -> Pose:
         """Where it is `dt` seconds on, heading for `goal`."""
         target = axes(goal)
         steps = max(1, math.ceil(max(dt, 0.0) / SUBSTEP_S))
         h = max(dt, 0.0) / steps
         for _ in range(steps):
-            for i, cap in enumerate(self._caps):
+            for i, (cap, accel) in enumerate(zip(self._caps, self._accels, strict=True)):
                 gap = target[i] - self._x[i]
-                accel = cap / ACCELERATE_S
                 wanted = math.copysign(min(cap, math.sqrt(2 * accel * abs(gap)) * 0.9, abs(gap) / SETTLE_S), gap)
                 self._v[i] += max(-accel * h, min(accel * h, wanted - self._v[i]))
                 self._x[i] += self._v[i] * h
-        return self.at
+        return Pose.of(self._x)
 
 
 @dataclass(slots=True)
@@ -81,12 +77,8 @@ class Loudness:
 
 def loudness(pcm: bytes) -> float:
     """16-bit PCM's loudness, from 0 (`QUIET_DB` or under) to 1 (`LOUD_DB` or over)."""
-    samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
+    samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
     if samples.size == 0:
         return 0.0
-    db = 20 * math.log10(math.sqrt(float(np.mean(samples * samples))) + 1e-9)
+    db = 20 * math.log10(math.sqrt(float(np.dot(samples, samples)) / samples.size) / 32768 + 1e-9)
     return max(0.0, min(1.0, (db - QUIET_DB) / (LOUD_DB - QUIET_DB)))
-
-
-def _pose(values: list[float]) -> Pose:
-    return Pose(values[0], values[1], values[2], values[3], (values[4], values[5]))

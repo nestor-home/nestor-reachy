@@ -311,7 +311,9 @@ class ArrayEars(Ears):
         try:
             reading = await asyncio.to_thread(self._locked, self._doa.get_DoA)
         except Exception as error:
-            self._fail("the microphone array gives no direction (%s): the head does not follow it", error)
+            if not self._failed:
+                self._failed = True
+                logger.warning("the microphone array gives no direction (%s): the head does not follow it", error)
             return None
         if reading is None or not reading[1]:
             return None
@@ -345,11 +347,6 @@ class ArrayEars(Ears):
     def _locked[T](self, call: Callable[[], T]) -> T:
         with self._usb:
             return call()
-
-    def _fail(self, message: str, error: Exception) -> None:
-        if not self._failed:
-            self._failed = True
-            logger.warning(message, error)
 
 
 class HeadCamera(Camera):
@@ -444,8 +441,7 @@ async def connect(url: str = DAEMON, *, camera: bool = False) -> Reachy | None:
         logger.warning("could not connect to the Reachy Mini (%s): running without a body", error)
         return None
     robot = SafeRobot(ReachyMiniRobot(mini))
-    ears = await asyncio.to_thread(_ears)
-    vocabulary = await asyncio.to_thread(_vocabulary)
+    ears, vocabulary = await asyncio.gather(asyncio.to_thread(_ears), asyncio.to_thread(_vocabulary))
     if not camera:
         return Reachy(robot, ears=ears, vocabulary=vocabulary)
     head = HeadCamera(mini.media)

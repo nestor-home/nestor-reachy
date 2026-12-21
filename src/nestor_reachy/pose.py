@@ -14,12 +14,13 @@ A target is three layers added together, then clamped to `LIMITS`:
   than `SWAY`.
 
 `SLOW`, `MOVES` and `SWAY` add up to `SPEEDS`, the speed `SafeRobot` never lets a target exceed: no layer relies on
-it to be slowed down.
+it to be slowed down. Moves rarely overlap (an acknowledgement and an expression, or identifying itself while one
+plays); when they do, `SafeRobot` bounds their sum.
 """
 
 import itertools
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -58,14 +59,23 @@ class Pose:
     z: float = 0.0  # mm
     antennas: tuple[float, float] = (0.0, 0.0)  # rad, [right, left]; raised: right negative, left positive
 
-    def __add__(self, other: "Pose") -> "Pose":
-        return Pose(*(a + b for a, b in zip(axes(self)[:4], axes(other)[:4], strict=True)),
-                    (self.antennas[0] + other.antennas[0], self.antennas[1] + other.antennas[1]))  # fmt: skip
+    @classmethod
+    def of(cls, values: Sequence[float]) -> "Pose":
+        """The pose of `axes` values: roll, pitch, yaw, z, right antenna, left antenna."""
+        return cls(values[0], values[1], values[2], values[3], (values[4], values[5]))
 
-    def scaled(self, head: float, antennas: float | None = None) -> "Pose":
-        """Each head axis times `head`, the antennas times `antennas` (`head` by default)."""
-        a = head if antennas is None else antennas
-        return Pose(self.roll * head, self.pitch * head, self.yaw * head, self.z * head,
+    def __add__(self, other: "Pose") -> "Pose":
+        return Pose.of([a + b for a, b in zip(axes(self), axes(other), strict=True)])
+
+    def __sub__(self, other: "Pose") -> "Pose":
+        return Pose.of([a - b for a, b in zip(axes(self), axes(other), strict=True)])
+
+    def scaled(self, turns: float, z: float | None = None, antennas: float | None = None) -> "Pose":
+        """The turns of the head (roll, pitch, yaw) times `turns`, its height times `z` and the antennas times
+        `antennas` (both `turns` by default)."""
+        z = turns if z is None else z
+        a = turns if antennas is None else antennas
+        return Pose(self.roll * turns, self.pitch * turns, self.yaw * turns, self.z * z,
                     (self.antennas[0] * a, self.antennas[1] * a))  # fmt: skip
 
     def clamped(self, limits: Limits = LIMITS) -> "Pose":
@@ -82,10 +92,20 @@ class Pose:
         )
 
 
+def axes(pose: Pose) -> tuple[float, ...]:
+    """roll, pitch, yaw, z, right antenna, left antenna."""
+    return (pose.roll, pose.pitch, pose.yaw, pose.z, *pose.antennas)
+
+
+def _lerp(a: Pose, b: Pose, w: float) -> Pose:
+    return a + (b - a).scaled(w)
+
+
 ZERO = Pose()
 # At rest: the head lowered, the antennas hanging. The watchdog's pose, and the one the head rises to first (P2).
 REST = Pose(pitch=14, z=-4, antennas=(0.4, -0.4))
 UP = Pose(pitch=-4, z=3, antennas=(-0.5, 0.5))  # the head up to someone, the antennas raised
+_LIFT = UP - REST
 # The SDK's sleep pose (`SLEEP_HEAD_POSE`, `SLEEP_ANTENNAS_JOINT_POSITIONS`) as far as a `Pose` says it: the head laid
 # on the body (and 21 mm back), antennas folded down. Outside `LIMITS`: only the SDK's own `goto` reaches it.
 SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
@@ -115,21 +135,17 @@ def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> P
         reach = max(dt, 0.0) * speed
         return wanted if abs(wanted - now) <= reach else now + math.copysign(reach, wanted - now)
 
-    roll, pitch, yaw, z, right, left = map(step, axes(current), axes(target), _per_axis(speeds))
+    roll, pitch, yaw, z, right, left = map(step, axes(current), axes(target), per_axis(speeds))
     return Pose(roll, pitch, yaw, z, (right, left))
 
 
 def travel_s(start: Pose, end: Pose, speeds: Speeds = SPEEDS) -> float:
     """How long going from `start` to `end` takes when no axis moves faster than `speeds`."""
-    return max(abs(b - a) / speed for a, b, speed in zip(axes(start), axes(end), _per_axis(speeds), strict=True))
+    return max(abs(b - a) / speed for a, b, speed in zip(axes(start), axes(end), per_axis(speeds), strict=True))
 
 
-def axes(pose: Pose) -> tuple[float, ...]:
-    """roll, pitch, yaw, z, right antenna, left antenna."""
-    return (pose.roll, pose.pitch, pose.yaw, pose.z, *pose.antennas)
-
-
-def _per_axis(speeds: Speeds) -> tuple[float, ...]:
+def per_axis(speeds: Speeds) -> tuple[float, ...]:
+    """`speeds` for each of `axes`."""
     angle, z, antenna = speeds.angle_deg_s, speeds.z_mm_s, speeds.antenna_rad_s
     return (angle, angle, angle, z, antenna, antenna)
 
@@ -149,8 +165,7 @@ FULL = Stance(1.0, 1.0)  # in a conversation, or anything else occupies it: the 
 
 def base(stance: Stance) -> Pose:
     """Where the stance holds the head and antennas, before the attitude."""
-    lift = UP + REST.scaled(-1.0)
-    return REST + lift.scaled(stance.head, stance.antennas)
+    return REST + _LIFT.scaled(stance.head, stance.head, stance.antennas)
 
 
 def attitude(behavior: Behavior, t: float, stance: Stance) -> Pose:
@@ -165,7 +180,7 @@ def attitude(behavior: Behavior, t: float, stance: Stance) -> Pose:
         offset = Pose(z=1)
     else:
         offset = ZERO
-    return breath + offset.scaled(stance.head, stance.antennas)
+    return breath + offset.scaled(stance.head, stance.head, stance.antennas)
 
 
 def sway(loudness: float, t: float) -> Pose:
@@ -209,12 +224,7 @@ class Clip:
 
     def at(self, age: float) -> Pose:
         """The offsets `age` seconds in; zero before and after."""
-        if not 0 <= age < self.duration:
-            return ZERO
-        position = age * CLIP_HZ
-        i = int(position)
-        a, b, w = self.samples[i], self.samples[i + 1], position - i
-        return a + (b + a.scaled(-1.0)).scaled(w)
+        return _sample(self.samples, age * CLIP_HZ) if 0 <= age < self.duration else ZERO
 
 
 def keyframes(*offsets: Pose, holds: Sequence[float] = ()) -> Clip:
@@ -232,7 +242,7 @@ def keyframes(*offsets: Pose, holds: Sequence[float] = ()) -> Clip:
 def _ramp(a: Pose, b: Pose) -> list[Pose]:
     """From `a` (left out) to `b` in minimum jerk, timed so that no axis goes faster than `MOVES`."""
     steps = max(2, math.ceil(MIN_JERK_PEAK * travel_s(a, b, MOVES) * CLIP_HZ))
-    return [a + (b + a.scaled(-1.0)).scaled(_min_jerk(k / steps)) for k in range(1, steps + 1)]
+    return [_lerp(a, b, _min_jerk(k / steps)) for k in range(1, steps + 1)]
 
 
 def _min_jerk(s: float) -> float:
@@ -240,7 +250,6 @@ def _min_jerk(s: float) -> float:
 
 
 IDENTIFY = keyframes(*(Pose(antennas=(-0.25 * side, 0.25 * side)) for side in (1, -1, 1, -1)))
-IDENTIFY_S = IDENTIFY.duration
 
 # Every gesture moves the antennas too: with the head's motors off (a glance after a long sleep), they alone show it.
 GESTURES: dict[Gesture, Clip] = {
@@ -281,10 +290,10 @@ def fitted(samples: Sequence[Pose], rate: float, sound: Sound | None = None) -> 
     the turns of the head would keep less than `MIN_FIT` of their size."""
     if len(samples) < 2:
         return None
-    relative = [p + samples[0].scaled(-1.0) for p in samples]
+    relative = [p - samples[0] for p in samples]
     half = SMOOTH_SAMPLES // 2
     smooth = [_mean(relative[max(0, i - half) : i + half + 1]) for i in range(len(relative))]
-    smooth = [p + smooth[0].scaled(-1.0) for p in smooth]  # from zero
+    smooth = [p - smooth[0] for p in smooth]  # from zero
     count = math.floor((len(smooth) - 1) / rate * CLIP_HZ) + 1
     resampled = [_sample(smooth, k * rate / CLIP_HZ) for k in range(count)]
 
@@ -299,8 +308,7 @@ def fitted(samples: Sequence[Pose], rate: float, sound: Sound | None = None) -> 
         return None
     height = fit((3,), FIT_REACH.z_mm, MOVES.z_mm_s)
     antennas = fit((4, 5), FIT_REACH.antenna_rad, MOVES.antenna_rad_s)
-    scaled = [Pose(p.roll * turns, p.pitch * turns, p.yaw * turns, p.z * height,
-                   (p.antennas[0] * antennas, p.antennas[1] * antennas)) for p in resampled]  # fmt: skip
+    scaled = [p.scaled(turns, height, antennas) for p in resampled]
     return Clip((*scaled, *_ramp(scaled[-1], ZERO)), sound)
 
 
@@ -312,32 +320,14 @@ def _mean(poses: Sequence[Pose]) -> Pose:
 
 
 def _sample(poses: Sequence[Pose], position: float) -> Pose:
+    """`poses` joined in straight lines, at `position` (in samples)."""
     i = min(int(position), len(poses) - 2)
-    a, b, w = poses[i], poses[i + 1], position - i
-    return a + (b + a.scaled(-1.0)).scaled(w)
-
-
-def peak_speeds(poses: Iterable[Pose], dt: float) -> Speeds:
-    """The fastest each kind of axis moved over `poses`, taken `dt` seconds apart."""
-    angle = z = antenna = 0.0
-    previous: Pose | None = None
-    for p in poses:
-        if previous is not None:
-            d = [abs(b - a) / dt for a, b in zip(axes(previous), axes(p), strict=True)]
-            angle, z, antenna = max(angle, *d[:3]), max(z, d[3]), max(antenna, *d[4:])
-        previous = p
-    return Speeds(angle, z, antenna)
-
-
-def within(speeds: Speeds, limit: Speeds) -> bool:
-    eps = 1e-6
-    return (speeds.angle_deg_s <= limit.angle_deg_s + eps and speeds.z_mm_s <= limit.z_mm_s + eps
-            and speeds.antenna_rad_s <= limit.antenna_rad_s + eps)  # fmt: skip
+    return _lerp(poses[i], poses[i + 1], position - i)
 
 
 @dataclass(frozen=True, slots=True)
 class Vocabulary:
     """The robot's moves and sounds: its expressions (Pollen's recordings where they fit), and its wake sound."""
 
-    expressions: Mapping[Expression, Clip] = field(default_factory=lambda: dict(EXPRESSIONS))
+    expressions: Mapping[Expression, Clip] = field(default_factory=lambda: EXPRESSIONS)
     wake: Sound | None = None

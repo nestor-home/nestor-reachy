@@ -80,7 +80,6 @@ class _Move:
     """A gesture or an expression, from `at`. A `held` one is the robot's own (asked by the assistant, or
     an acknowledgement): it waits for the head to rise. The core's expressions go with its words: never held."""
 
-    shown: Shown
     clip: Clip
     at: float
     held: bool
@@ -236,7 +235,7 @@ class Animator(Body):
 
     def _begin(self, shown: Shown, *, held: bool) -> _Move:
         clip = GESTURES[shown] if isinstance(shown, Gesture) else self._vocabulary.expressions[shown]
-        move = self._moves[type(shown)] = _Move(shown, clip, self._clock(), held)
+        move = self._moves[type(shown)] = _Move(clip, self._clock(), held)
         if self._behavior is not Behavior.SPEAKING:  # never over its voice
             self._play(clip.sound)
         return move
@@ -249,12 +248,14 @@ class Animator(Body):
         """A gesture is still being shown (or waits for the head to rise)."""
         return (gesture := self._moves.get(Gesture)) is not None and now < gesture.end
 
+    def _identifying(self, now: float) -> bool:
+        return self._identify_at is not None and now - self._identify_at < IDENTIFY.duration
+
     def dormant(self) -> bool:
         """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
         now = self._clock()
-        identifying = self._identify_at is not None and now - self._identify_at < IDENTIFY.duration
         idle = self.resting or (not self._uses and self._behavior is Behavior.IDLE)
-        if not idle or identifying or self._gesturing(now) or self._showing:
+        if not idle or self._identifying(now) or self._gesturing(now) or self._showing:
             self._dormant_since = None
             return False
         if self._dormant_since is None:
@@ -263,8 +264,7 @@ class Animator(Body):
 
     def _antennas_do(self) -> bool:
         """The antennas alone can show what it is asked: a glance, or identifying itself."""
-        identifying = self._identify_at is not None and self._clock() - self._identify_at < IDENTIFY.duration
-        return self.stance is GLANCE or identifying
+        return self.stance is GLANCE or self._identifying(self._clock())
 
     def _needs_head(self) -> bool:
         """The head must be up: more than a glance, a move the assistant asked, or the voice speaking to it asleep."""
@@ -294,13 +294,14 @@ class Animator(Body):
 
     async def _animate(self) -> None:
         try:
-            while not self._robot.halted:  # P4: nothing moves again
-                robot = self._robot
+            robot = self._robot
+            while not robot.halted:  # P4: nothing moves again
+                needs_head = self._needs_head()
                 if self.dormant():
                     await robot.rest()
-                elif robot.holding or (robot.perked and not self._needs_head()):
+                elif robot.holding or (robot.perked and not needs_head):
                     await robot.set_target(self.target())
-                elif not robot.perked and self._antennas_do() and not self._needs_head():
+                elif not robot.perked and self._antennas_do() and not needs_head:
                     await robot.perk()  # P5: a glance after a long sleep, or identifying itself: the antennas alone
                 else:  # P2, P5: the head rises first, the gestures wait for it
                     began = self._clock()

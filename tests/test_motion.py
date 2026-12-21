@@ -4,15 +4,18 @@ import struct
 
 from nestor_reachy import Pose
 from nestor_reachy.motion import HEARD_AFTER_S, Follower, Loudness
-from nestor_reachy.pose import LOUDNESS_RATE, SLOW, peak_speeds, within
+from nestor_reachy.pose import LOUDNESS_RATE, SLOW
+
+from .doubles import peak_speeds, within
 
 DT = 1 / 30
 
 
 def test_a_goal_that_jumps_becomes_a_smooth_motion_under_its_speeds_that_settles_without_overshoot() -> None:
-    follower = Follower(Pose(pitch=14, antennas=(0.4, -0.4)))
+    start = Pose(pitch=14, antennas=(0.4, -0.4))
+    follower = Follower(start)
     goal = Pose(pitch=-4, yaw=20, z=3, antennas=(-0.5, 0.5))
-    poses = [follower.at] + [follower.step(goal, DT) for _ in range(120)]
+    poses = [start] + [follower.step(goal, DT) for _ in range(120)]
     assert within(peak_speeds(poses, DT), SLOW)
     pitches = [p.pitch for p in poses]
     assert all(b <= a for a, b in itertools.pairwise(pitches)), "no overshoot"

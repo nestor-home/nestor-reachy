@@ -23,12 +23,10 @@ from nestor_reachy.pose import (
     attitude,
     base,
     fitted,
-    peak_speeds,
     sway,
-    within,
 )
 
-from .doubles import spread
+from .doubles import peak_speeds, spread, within
 
 MOVES_SHOWN = {**GESTURES, **EXPRESSIONS, "identify": IDENTIFY}
 

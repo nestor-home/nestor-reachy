@@ -3,16 +3,34 @@
 import asyncio
 import math
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Any
 
 from nestor_satellite import Behavior, SilenceSource
 
 from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
-from nestor_reachy.pose import RATE_HZ, SLEEP
+from nestor_reachy.pose import RATE_HZ, SLEEP, Speeds, axes
 
 ANTENNAS_ONLY = "antennas only"
+
+
+def peak_speeds(poses: Iterable[Pose], dt: float) -> Speeds:
+    """The fastest each kind of axis moved over `poses`, taken `dt` seconds apart."""
+    angle = z = antenna = 0.0
+    previous: Pose | None = None
+    for p in poses:
+        if previous is not None:
+            d = [abs(b - a) / dt for a, b in zip(axes(previous), axes(p), strict=True)]
+            angle, z, antenna = max(angle, *d[:3]), max(z, d[3]), max(antenna, *d[4:])
+        previous = p
+    return Speeds(angle, z, antenna)
+
+
+def within(speeds: Speeds, limit: Speeds) -> bool:
+    eps = 1e-6
+    return (speeds.angle_deg_s <= limit.angle_deg_s + eps and speeds.z_mm_s <= limit.z_mm_s + eps
+            and speeds.antenna_rad_s <= limit.antenna_rad_s + eps)  # fmt: skip
 
 
 class Clock:
