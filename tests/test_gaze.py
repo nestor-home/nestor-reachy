@@ -13,10 +13,11 @@ from collections.abc import AsyncIterator, Callable
 import pytest
 from nestor_satellite import Attention, Behavior, Use
 
-from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot
+from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot, Vocabulary
 from nestor_reachy.gaze import FIND_S
+from nestor_reachy.pose import Sound
 
-from .doubles import RecordingRobot, heartbeat, until
+from .doubles import ANTENNAS_ONLY, RecordingRobot, heartbeat, until
 
 
 class Room:
@@ -213,3 +214,47 @@ async def test_voices_from_two_places_at_once_do_not_turn_the_head(room: tuple[A
     people.voice = 6
     wake(animator)
     await held(people, 0)
+
+
+async def glancing(room: Room, vocabulary: Vocabulary | None = None) -> Animator:
+    """Woken with its motors off: a glance, the antennas alone powered, the head lying (its sounds go nowhere)."""
+    robot = SafeRobot(room.robot)
+    await robot.rest()  # lain down, its motors off
+    animator = Animator(robot, ears=RoomEars(room), vocabulary=vocabulary, cue=lambda pcm, rate: None)
+    animator.connected(True)
+    animator.attention(Attention.GLANCE)
+    animator.engaged(frozenset({Use.VOICE}))
+    await animator.start()
+    return animator
+
+
+async def test_a_quick_answer_spoken_after_a_glance_leaves_the_head_lying() -> None:
+    robot = RecordingRobot()
+    animator = await glancing(Room(robot))
+    beating = asyncio.create_task(heartbeat(animator))
+    try:
+        await until(lambda: ("torque", True, ANTENNAS_ONLY) in robot.events)
+        animator.behavior(Behavior.SPEAKING)
+        animator.engaged(frozenset())  # asleep, its answer still playing
+        await asyncio.sleep(0.5)
+        assert ("torque", True) not in robot.events
+    finally:
+        beating.cancel()
+        await animator.close()
+
+
+async def test_its_own_wake_sound_is_not_taken_for_the_person() -> None:
+    robot = RecordingRobot()
+    people = Room(robot)
+    people.voice = 0  # its speaker, while the wake sound plays
+    long_wake = Sound(b"\x00\x10" * 16000, 16000)  # 1 s
+    animator = await glancing(people, Vocabulary(wake=long_wake))
+    beating = asyncio.create_task(heartbeat(animator))
+    try:
+        await asyncio.sleep(1.0)
+        people.voice = 40  # then the person
+        await until(lambda: people.listening is not None)
+        assert people.listening is not None and abs(people.listening - 40) < 9
+    finally:
+        beating.cancel()
+        await animator.close()

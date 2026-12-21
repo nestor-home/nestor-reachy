@@ -51,6 +51,7 @@ from nestor_reachy.pose import (
     IDENTIFY,
     RATE_HZ,
     REST,
+    SLEEP,
     Clip,
     Gesture,
     Pose,
@@ -121,7 +122,8 @@ class Animator(Body):
         self._heard_at: float | None = None
         self._identify_at: float | None = None
         self._framed_at: float | None = None
-        self._head = (0.0, 0.0)  # where the head was last sent to look (yaw, pitch)
+        self._head = (0.0, 0.0)  # where the head looks (yaw, pitch): where it was last sent, or lying
+        self._sounding_until = 0.0  # its own sound plays from its speaker until then
         self._focused: float | None = None  # the direction the array listens toward, from the head
         self._linked = False
         self._loops: list[asyncio.Task[None]] = []
@@ -230,7 +232,8 @@ class Animator(Body):
         if self._identify_at is not None:
             current = current + IDENTIFY.at(now - self._identify_at)
         current = current.clamped()
-        self._head = (current.yaw, current.pitch)
+        lying = self._robot.perked  # the head's motors off: it lies where it lay down
+        self._head = (SLEEP.yaw, SLEEP.pitch) if lying else (current.yaw, current.pitch)
         return current
 
     def _begin(self, shown: Shown, *, held: bool) -> _Move:
@@ -243,6 +246,7 @@ class Animator(Body):
     def _play(self, sound: Sound | None) -> None:
         if sound is not None and self._cue is not None:
             self._cue(sound.pcm, sound.rate)
+            self._sounding_until = self._clock() + len(sound.pcm) / 2 / sound.rate
 
     def _gesturing(self, now: float) -> bool:
         """A gesture is still being shown (or waits for the head to rise)."""
@@ -267,9 +271,11 @@ class Animator(Body):
         return self.stance is GLANCE or self._identifying(self._clock())
 
     def _needs_head(self) -> bool:
-        """The head must be up: more than a glance, a move the assistant asked, or the voice speaking to it asleep."""
+        """The head must be up: more than a glance, a move the assistant asked, or the voice speaking to it asleep
+        (unless a glance already raised the antennas: the answer to a quick request ends as it began)."""
         stance = self.stance
-        return stance is FULL or bool(self._showing) or (stance is ASLEEP and self._behavior is not Behavior.IDLE)
+        speaking_asleep = stance is ASLEEP and self._behavior is not Behavior.IDLE and not self._robot.perked
+        return stance is FULL or bool(self._showing) or speaking_asleep
 
     async def start(self) -> None:
         self._loops.append(asyncio.create_task(self._animate(), name="reachy animation"))
@@ -326,7 +332,7 @@ class Animator(Body):
                     self._focused = None
                     await ears.unfocus()
                 continue
-            if self._behavior is not Behavior.SPEAKING:
+            if self._behavior is not Behavior.SPEAKING and self._clock() >= self._sounding_until:  # not its own
                 direction = await ears.voice()
                 if direction is not None and self.awake:
                     self._gaze.heard(direction, self._head, self._clock())
