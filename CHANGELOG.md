@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/nestor-home/nestor-reachy/compare/v0.9.0...v0.10.0) (2026-12-21)
+
+
+### Features
+
+* hear the household's word by the model trained for it ([#108](https://github.com/nestor-home/nestor-reachy/issues/108)) ([e0c5d44](https://github.com/nestor-home/nestor-reachy/commit/e0c5d44742583ba49014e041a70e2bf8012ea5ea))
+
 ## [0.9.0](https://github.com/nestor-home/nestor-reachy/compare/v0.8.2...v0.9.0) (2026-12-20)
 
 
