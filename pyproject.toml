@@ -13,7 +13,7 @@ authors = [{ name = "Mathis Lambert" }]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
-    "nestor-satellite[voice,wake]>=0.13.1,<0.14",
+    "nestor-satellite[voice,wake]>=0.14.0,<0.15",
 ]
 keywords = ["nestor", "satellite", "reachy mini", "robotics"]
 classifiers = [
@@ -29,8 +29,8 @@ classifiers = [
 
 [project.optional-dependencies]
 # The Reachy Mini SDK. Version pinned: the driver relies on its API. With the head camera (`--camera`), the
-# satellite also reads pairing QR codes (the SDK's `qr` extra).
-reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]"]
+# satellite also reads pairing QR codes (the SDK's `qr` extra). soundfile reads the sounds of Pollen's emotions.
+reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]", "soundfile>=0.13.1"]
 # The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 

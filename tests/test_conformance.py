@@ -1,6 +1,7 @@
 """The Reachy driver against the Nestor server's black-box conformance suite, robot mocked."""
 
 import numpy as np
+import pytest
 from nestor.adapters.channels.satellites.conformance import Launch, check_satellite
 from nestor.adapters.i18n import FluentLocalizer, catalogue_dirs
 from nestor_satellite import (
@@ -17,11 +18,10 @@ from nestor_satellite import (
     RecordingSink,
 )
 
-from nestor_reachy import REST, ReachySatellite, SafeRobot
-from nestor_reachy.pose import REST_ANTENNAS
+from nestor_reachy import REST, Animator, ReachySatellite, SafeRobot
 from nestor_reachy.robot import SOFT_S, HeadCamera
 
-from .doubles import RecordingRobot, ToneSource, laid_down
+from .doubles import RecordingRobot, ToneSource, laid_down, spread
 
 ENGLISH = FluentLocalizer(catalogue_dirs(["nestor"]))  # the suite's checks, as its report names them
 
@@ -43,7 +43,9 @@ class Driver:
         await self.reachy.run()
 
 
-async def test_the_reachy_driver_conforms_and_its_head_follows_the_intents() -> None:
+async def test_the_reachy_driver_conforms_and_its_head_follows_the_intents(monkeypatch: pytest.MonkeyPatch) -> None:
+    told = bytearray()  # what the body was told its speaker plays
+    monkeypatch.setattr(Animator, "played", lambda self, pcm, rate: told.extend(pcm))
     robot = RecordingRobot()
     driver = Driver(robot)
     findings = await check_satellite(driver, deadline_s=10)
@@ -60,9 +62,10 @@ async def test_the_reachy_driver_conforms_and_its_head_follows_the_intents() -> 
         "makes its voice again with the servers of intent.ice while it rests (R1)",
     } <= checks
     assert driver.sink.played, "the core's voice reached the speaker"
-    assert max(p.antennas[1] - p.antennas[0] for p in robot.targets) > 1.0, "the expression moved the antennas"
-    at_rest = [p for p in robot.targets if (p.roll, p.pitch, p.yaw, p.z) == (0, 0, 0, 0)]
-    assert any(abs(p.antennas[1] - REST_ANTENNAS[1]) > 0.4 for p in at_rest), "it wiggled while waiting to pair"
+    assert told == driver.sink.played, "and the body heard all of it, to sway with it"
+    assert max(map(spread, robot.targets)) - spread(REST) > 0.8, "the expression moved the antennas"
+    at_rest = [p for p in robot.targets if (p.roll, p.pitch, p.yaw, p.z) == (REST.roll, REST.pitch, REST.yaw, REST.z)]
+    assert any(abs(p.antennas[1] - REST.antennas[1]) > 0.2 for p in at_rest), "it wiggled while waiting to pair"
     assert robot.events[:2] == [("torque", True), ("goto", REST, SOFT_S)], "a soft start"
     assert laid_down(robot.events) and robot.closed, "a soft stop"
 

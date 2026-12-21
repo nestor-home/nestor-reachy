@@ -4,12 +4,15 @@ import asyncio
 import math
 import struct
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from nestor_satellite import Behavior, SilenceSource
 
 from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
 from nestor_reachy.pose import RATE_HZ, SLEEP
+
+ANTENNAS_ONLY = "antennas only"
 
 
 class Clock:
@@ -21,9 +24,10 @@ class Clock:
 
 
 class RecordingRobot(Robot):
-    """The motors as calls: every target, and every motion or torque change in `events`, in order; the head is
-    `at` the last pose it was sent to (at rest to begin with). A motion named in `waits` waits for its event before
-    it is done; one named in `breaks` raises; with a `clock`, a motion takes its duration."""
+    """The motors as calls: every target, and every motion or torque change in `events`, in order (the antennas' alone
+    marked so); the head is `at` the last pose it was sent to (at rest to begin with), a target of the antennas alone
+    moving only them. A motion named in `waits` waits for its event before it is done; one named in `breaks` raises;
+    with a `clock`, a motion takes its duration."""
 
     def __init__(self, *, clock: Clock | None = None) -> None:
         self.breaks: set[str] = set()
@@ -38,23 +42,23 @@ class RecordingRobot(Robot):
         await self._call("present")
         return self.at
 
-    async def set_target(self, pose: Pose) -> None:
+    async def set_target(self, pose: Pose, *, head: bool = True) -> None:
         await self._call("set")
-        self.targets.append(pose)
-        self.at = pose
+        self.at = pose if head else replace(self.at, antennas=pose.antennas)
+        self.targets.append(self.at)
 
     async def goto(self, pose: Pose, duration_s: float) -> None:
         self.events.append(("goto", pose, duration_s))
         await self._call("goto", duration_s)
         self.at = pose
 
-    async def lie_down(self, duration_s: float) -> None:
-        self.events.append(("lie down", duration_s))
+    async def lie_down(self, duration_s: float, *, head: bool = True) -> None:
+        self.events.append(("lie down", duration_s) if head else ("lie down", duration_s, ANTENNAS_ONLY))
         await self._call("lie down", duration_s)
-        self.at = SLEEP
+        self.at = SLEEP if head else replace(self.at, antennas=SLEEP.antennas)
 
-    async def torque(self, on: bool) -> None:
-        self.events.append(("torque", on))
+    async def torque(self, on: bool, *, head: bool = True) -> None:
+        self.events.append(("torque", on) if head else ("torque", on, ANTENNAS_ONLY))
         await self._call("torque")
 
     async def close(self) -> None:
@@ -104,10 +108,24 @@ def frames(clock: Clock, *, heard: Animator | None = None) -> Callable[[], None]
 
 
 def reach(poses: list[Pose]) -> float:
-    """How far the head turned or tilted over these poses, in degrees."""
-    return max(
-        max(p.pitch for p in poses) - min(p.pitch for p in poses), max(p.yaw for p in poses) - min(p.yaw for p in poses)
-    )
+    """How far the head turned, tilted or leaned over these poses, in degrees."""
+    return max(max(map(axis, poses)) - min(map(axis, poses))
+               for axis in (lambda p: p.roll, lambda p: p.pitch, lambda p: p.yaw))  # fmt: skip
+
+
+def spread(pose: Pose) -> float:
+    """How far the antennas are raised: the left one up, the right one up, added."""
+    return pose.antennas[1] - pose.antennas[0]
+
+
+def run_for(animator: Animator, clock: Clock, seconds: float) -> list[Pose]:
+    """The targets of `seconds` of frames, a core speaking to it all along."""
+    poses = []
+    for _ in range(round(seconds * RATE_HZ)):
+        clock.now += 1 / RATE_HZ
+        animator.heartbeat()
+        poses.append(animator.target())
+    return poses
 
 
 def laid_down(events: list[tuple[Any, ...]]) -> bool:
@@ -126,9 +144,9 @@ class ToneSource(SilenceSource):
         )
 
 
-def linked(clock: Clock, behavior: Behavior = Behavior.IDLE) -> Animator:
+def linked(clock: Clock, behavior: Behavior = Behavior.IDLE, **options: Any) -> Animator:
     """An animator over a recording robot, linked to a core that just spoke, showing `behavior`."""
-    animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
+    animator = Animator(SafeRobot(RecordingRobot()), clock=clock, **options)
     animator.connected(True)
     animator.behavior(behavior)
     return animator

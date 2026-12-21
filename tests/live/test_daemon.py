@@ -13,10 +13,10 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from nestor_satellite import Behavior, Expression, Use
+from nestor_satellite import Attention, Behavior, Expression, Use
 
-from nestor_reachy import SPEEDS, Animator, SafeRobot, connect, pose
-from nestor_reachy.pose import EXPRESSION_S, REST_ANTENNAS
+from nestor_reachy import REST, SPEEDS, Animator, SafeRobot, connect
+from nestor_reachy.pose import ASLEEP, EXPRESSIONS, FULL, base
 
 pytestmark = pytest.mark.live
 
@@ -49,13 +49,17 @@ async def read(mini: Any) -> tuple[float, float, float]:
     return tilt, head[2, 3] * 1000, abs(antennas[1] - antennas[0])
 
 
-async def sample(mini: Any, duration_s: float, animator: Animator, *, beat_every_s: float | None = None) -> list[Any]:
-    samples, started, next_beat = [], time.monotonic(), 0.0
-    while (t := time.monotonic() - started) < duration_s:
+def voice(seconds: float) -> bytes:
+    """A loud voice-like tone, 16-bit mono at 16 kHz."""
+    n = int(seconds * 16000)
+    return b"".join(int(12000 * math.sin(2 * math.pi * 180 * i / 16000)).to_bytes(2, "little", signed=True)
+                    for i in range(n))  # fmt: skip
+
+
+async def sample(mini: Any, duration_s: float, animator: Animator) -> list[Any]:
+    samples, started = [], time.monotonic()
+    while time.monotonic() - started < duration_s:
         animator.heartbeat()
-        if beat_every_s and t >= next_beat:
-            animator.beat()
-            next_beat += beat_every_s
         samples.append((time.monotonic(), *await read(mini)))
         await asyncio.sleep(0.03)
     return samples
@@ -65,15 +69,16 @@ async def test_the_reachy_follows_the_intents(daemon: tuple[SafeRobot, Any]) -> 
     robot, mini = daemon
     animator = Animator(robot)
     animator.connected(True)
-    animator.engaged(frozenset({Use.VOICE}))
+    animator.engaged(frozenset({Use.LIVE}))
     await animator.start()
     try:
-        await sample(mini, 3.5, animator)  # the soft start, then up
+        await sample(mini, 4.5, animator)  # the soft start, then up
         idle = await sample(mini, 1.5, animator)
         animator.behavior(Behavior.SPEAKING)
-        speaking = await sample(mini, 2.0, animator, beat_every_s=0.3)
+        animator.played(voice(2.0), 16000)
+        speaking = await sample(mini, 2.0, animator)
         animator.expression(Expression.JOY, 1.0)
-        laughing = await sample(mini, EXPRESSION_S, animator)
+        laughing = await sample(mini, EXPRESSIONS[Expression.JOY].duration, animator)
     finally:
         await animator.close()
 
@@ -81,8 +86,8 @@ async def test_the_reachy_follows_the_intents(daemon: tuple[SafeRobot, Any]) -> 
         return max(values) - min(values)
 
     assert spread([s[1] for s in idle]) < 1.5, "the head fidgets while awake and idle"
-    assert spread([s[1] for s in speaking]) > 2, "the head does not move while speaking"
-    assert max(s[3] for s in laughing) > REST_ANTENNAS[1] - REST_ANTENNAS[0] + 0.8, "the antennas ignore the laugh"
+    assert spread([s[1] for s in speaking]) > 1, "the head does not sway with its voice"
+    assert spread([s[3] for s in laughing]) > 0.3, "the antennas ignore the laugh"
 
 
 async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_down_when_closed(
@@ -92,9 +97,9 @@ async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_dow
     try:
         await robot.start()  # P2
         tilt, _, _ = await read(mini)
-        assert tilt < 2, "at rest after the soft start"
+        assert abs(tilt - REST.pitch) < 2, "at rest after the soft start, the head lowered"
 
-        asleep, awake = (pose(Behavior.IDLE, 0.0, engaged=e) for e in (False, True))
+        asleep, awake = base(ASLEEP), base(FULL)
         for _ in range(60):
             await robot.set_target(asleep)
             await asyncio.sleep(1 / 30)
@@ -134,15 +139,22 @@ async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_
         tilt, height, _ = await read(mini)
         assert tilt > 20 and height < -20, "lying on the body"
 
+        animator.attention(Attention.GLANCE)
         animator.engaged(frozenset({Use.VOICE}))
-        await sample(mini, 4.0, animator)
+        await sample(mini, 1.0, animator)
         tilt, _, spread = await read(mini)
-        assert tilt < 8 and spread > 0.8, "up again, antennas raised"
+        assert tilt > 20 and spread < 2, "a glance: the antennas up within a second, the head still lying"
+
+        animator.attention(Attention.CONVERSATION)
+        await sample(mini, 5.0, animator)
+        tilt, _, spread = await read(mini)
+        assert tilt < 8 and spread > 0.8, "the conversation goes on: up again"
 
         robot.halt()  # P4: the simulator has no torque to cut, so it shows as no new target
         animator.behavior(Behavior.SPEAKING)
         animator.expression(Expression.JOY, 1.0)
-        later = await sample(mini, 2.0, animator, beat_every_s=0.3)
+        animator.played(voice(2.0), 16000)
+        later = await sample(mini, 2.0, animator)
         tilts, spreads = [s[1] for s in later], [s[3] for s in later]
         assert max(tilts) - min(tilts) < 1 and max(spreads) - min(spreads) < 0.05, "neither speaking nor laughing"
     finally:

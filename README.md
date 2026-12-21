@@ -2,8 +2,8 @@
 
 [Reachy Mini](https://www.pollen-robotics.com/reachy-mini/) as a satellite of
 [Nestor](https://github.com/nestor-home/nestor): the assistant speaks and listens through it, and
-its head and antennas follow the conversation: asleep, woken, listening, thinking, speaking, nodding on
-each word, laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
+its head and antennas follow the conversation: asleep, glancing up when woken, attending to the person
+when the exchange goes on, listening, thinking, swaying with its voice, laughing when the voice laughs. Built on [nestor-satellite](https://github.com/nestor-home/nestor-satellite-python).
 
 It drives the robot through the Reachy Mini daemon (`--daemon`, `http://127.0.0.1:8000` by default:
 on a Reachy Mini Wireless, run it on the robot). Without a daemon it is a voice satellite, without a body.
@@ -31,10 +31,12 @@ room without sending a sound.
 | State | The robot |
 |---|---|
 | At rest | head lowered, antennas down and still |
-| In use | head up and antennas flicking up at once: woken (the microphone already goes to Nestor), in a call, watched through its camera, taking a picture, or moving for the assistant |
-| Listening, thinking, speaking | as Nestor says, in use or not (Nestor can speak to a robot at rest) |
+| Woken | a glance: the antennas rise, the head barely lifts, a short wake sound (the SDK's); the microphone already goes to Nestor |
+| A quick request done | a nod, with the SDK's rising chime, then straight back to sleep |
+| The exchange goes on | the head comes up and turns to the person who woke it (Nestor says when: it asked something, or a second request came) |
+| Anything else in use | head up: in a call, watched through its camera, taking a picture, or moving for the assistant |
+| Listening, thinking, speaking | as Nestor says; while its voice plays, the head sways with it |
 | Heard, at work on it | a tilt of the head, antennas lifted, with the SDK's soft note (`--no-heard-cue`: the gesture alone) |
-| A quick action done | a short nod, with the SDK's rising chime, instead of a spoken answer |
 | No answer | a shake of the head, with the SDK's two low notes, and no words |
 
 ```bash
@@ -54,16 +56,28 @@ volume is the SDK's own `volume` tool. Each move is a target like any other: wit
 and speeds, and stopped by the emergency stop. A move answers once it has been shown, or fails when
 it could not be shown to its end: motors off, link lost, or another move in its place.
 
-## Looking at who speaks
+Every move goes from still back to still in minimum jerk, under its share of the speed limits (the
+attitude, the moves and the voice's sway add up to them), so the safety layer never has to crush one.
+Joy, excited, thoughtful and sigh play Pollen's recorded emotions
+([reachy-mini-emotions-library](https://huggingface.co/datasets/pollen-robotics/reachy-mini-emotions-library),
+from the cache the daemon fills, else downloaded once) with their sounds, scaled into the limits: most
+of that library moves two to ten times faster than they allow, and a recording that would keep less
+than half of its motion is not used. Without the library, the drawn moves play. A move's sound never
+plays over the voice.
 
-Awake, the head turns toward the voice, from the direction of arrival of the robot's microphone
-array, then settles on the speaker's face when it has a camera (`--camera`). The faces are found on
-the robot (Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for
-this. The head only turns (the body never does), within its usual limits and speed: it waits for a
-few readings that agree, ignores small changes, and keeps looking where the voice was when it stops.
-While it speaks, it does not follow voices (its own comes from its speaker). Asleep, it reads nothing
-and looks ahead. Without the array (the simulator, or the driver on another machine than the
-robot's USB), the head keeps its usual attitudes.
+## Attending to the person
+
+Woken, the robot places the person who woke it by the direction of arrival of its microphone array
+(the word was just said, the request follows): within two seconds of the wake, or nobody is followed.
+From then on, only that person: a voice close to them moves them (they walk), another voice elsewhere
+(a television, someone else) turns nothing. The array listens toward them with its two fixed beams,
+speech-gated, until it sleeps, then listens all around again. Once the exchange goes on, the head turns
+to them, then onto their face when it has a camera (`--camera`). The faces are found on the robot
+(Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for this. The
+head only turns (the body never does), within its usual limits and speed. While it speaks, it does
+not follow voices (its own comes from its speaker). Asleep, it reads nothing and looks ahead. Without
+the array (the simulator, or the driver on another machine than the robot's USB), the head keeps its
+usual attitudes.
 
 ## Camera
 
@@ -123,7 +137,8 @@ Safety lives on the device:
   failed; a second Ctrl-C or SIGTERM turns them off at once;
 - the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
 - asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,
-  they turn on and the head rises in about 3 s, while the microphone already goes to Nestor.
+  the antennas' motors alone turn on and the antennas rise at once, the head left lying; the head's
+  turn on and it rises (about 3 s) only when the exchange goes on or something else needs it.
 
 `nestor-reachy stop` (or SIGQUIT to the driver) is the emergency stop: the motors turn off at once,
 without a motion, until the driver starts again. It tells the drivers of that daemon run by the same

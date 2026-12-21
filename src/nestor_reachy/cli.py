@@ -97,6 +97,7 @@ async def serve(args: argparse.Namespace) -> None:
             camera=reachy.camera if reachy is not None else None,
             ears=reachy.ears if reachy is not None else None,
             eyes=reachy.eyes if reachy is not None else None,
+            vocabulary=reachy.vocabulary if reachy is not None else None,
             tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
             device_id=device_id,
             enrollment=args.pairing_uri or args.pairing_code,
