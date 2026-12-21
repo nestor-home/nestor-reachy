@@ -23,9 +23,10 @@ reachy-mini-daemon --sim --headless &
 ## Waking
 
 The microphone goes to Nestor only once the robot is woken; asleep, it sends silence. It wakes on
-the household's word, which Nestor gives it with its variants and sensitivity, heard on the device
-(sherpa-onnx keyword spotting), and its voice activity (Silero VAD) tells Nestor when people speak in
-the room without sending a sound.
+the household's word, which Nestor gives it with its variants and sensitivity, heard on the device:
+by the model trained for the word when one was added in Nestor (format `livekit-v2`), otherwise by
+sherpa-onnx keyword spotting. Its voice activity (Silero VAD) tells Nestor when people speak in the
+room without sending a sound.
 
 | State | The robot |
 |---|---|
