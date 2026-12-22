@@ -39,8 +39,10 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
 
 ## Safety rules
 
-1. **Every target goes through `SafeRobot`**, which clamps it to `Limits`, joins it when it jumps and
-   never sends it faster than `CEILING` (what the motors can do), whatever computed it. `SafeRobot` holds the
+1. **Every target goes through `SafeRobot`**, which clamps it to `Limits` (the robot's range, each value with its
+   source), brings it back within the head's reach as a whole (`Robot.reaches`: the SDK's kinematics and the
+   motors' ranges), joins it when it jumps and never sends it faster than `CEILING` (what the motors can do),
+   whatever computed it. `SafeRobot` holds the
    whole motor policy (P1 to P5, in `robot.py`): no jump, soft start, soft stop, emergency stop, motors off
    after a while asleep.
 2. **The watchdog is local.** The animation loop rests the robot when the link is down or the core
@@ -61,7 +63,7 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
    link yet).
 8. **No layer relies on `SafeRobot` to join or slow it.** Speed is not capped by us: the slow layer, the moves and
    the voice's sway are paced for how they look (`FOLLOW_PACE`, `GESTURE_PACE`), and together, frame after
-   frame, never jump nor pass `CEILING`. A recording plays as recorded, or not at all when beyond reach.
+   frame, never jump nor pass `CEILING`. A recording plays as recorded, or not at all when beyond `Limits`.
 
 ## Code conventions
 

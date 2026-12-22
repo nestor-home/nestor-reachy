@@ -17,8 +17,6 @@ import math
 from abc import ABC, abstractmethod
 from collections import deque
 
-from nestor_reachy.pose import LIMITS, Limits
-
 SETTLE = 3  # voice readings that must agree to place a voice
 SETTLE_S = 0.6  # how recent they must be
 SPREAD_DEG = 15.0  # how far apart they may be
@@ -27,6 +25,10 @@ FOLLOW_DEG = 30.0  # a voice this close to the person is theirs
 FACE_WINDOW_DEG = 25.0  # how far from the person a face may be to be theirs
 VOICE_DEAD_ZONE_DEG = 10.0  # a voice this close to the gaze does not move it (the array scatters)
 FACE_DEAD_ZONE_DEG = 3.0  # nor a face this close
+# How far the head turns to someone, from the body: well within the robot's range (yaw 65°, pitch 40°), leaving the
+# attitude and the moves room on top, and as far as a head turns before the body would.
+GAZE_YAW_DEG = 45.0
+GAZE_PITCH_DEG = 25.0
 
 AHEAD: tuple[float, float | None] = (0.0, None)  # (yaw, pitch); a pitch only once a face gives one
 
@@ -64,8 +66,7 @@ class Eyes(ABC):
 class Gaze:
     """The person attended to, and the (yaw, pitch) the gaze adds to the attitude, in degrees from the body."""
 
-    def __init__(self, limits: Limits = LIMITS) -> None:
-        self._limit = limits.angle_deg
+    def __init__(self) -> None:
         self.reset(-math.inf)
 
     def reset(self, woke: float) -> None:
@@ -103,10 +104,11 @@ class Gaze:
 
     def _place(self, person: tuple[float, float | None], dead_zone: float) -> None:
         self.person = person
-        aim = (self._clamp(person[0]), None if person[1] is None else self._clamp(person[1]))
+        aim = (_clamp(person[0], GAZE_YAW_DEG), None if person[1] is None else _clamp(person[1], GAZE_PITCH_DEG))
         known = (aim[1] is None) == (self.target[1] is None)
         if not known or math.dist((aim[0], aim[1] or 0.0), (self.target[0], self.target[1] or 0.0)) > dead_zone:
             self.target = aim
 
-    def _clamp(self, angle: float) -> float:
-        return max(-self._limit, min(self._limit, angle))
+
+def _clamp(angle: float, limit: float) -> float:
+    return max(-limit, min(limit, angle))

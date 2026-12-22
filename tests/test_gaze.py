@@ -14,7 +14,7 @@ import pytest
 from nestor_satellite import Attention, Behavior, Expression, Use
 
 from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot, Vocabulary
-from nestor_reachy.gaze import FIND_S
+from nestor_reachy.gaze import FIND_S, GAZE_YAW_DEG
 from nestor_reachy.pose import EXPRESSIONS, Clip, Gesture, Pose, Sound, keyframes
 
 from .doubles import ANTENNAS_ONLY, RecordingRobot, heartbeat, until
@@ -140,14 +140,16 @@ async def test_then_it_settles_on_the_persons_face_not_on_another(room: tuple[An
     await held(people, 18, -12)
 
 
-async def test_a_person_beyond_the_limits_turns_the_head_as_far_as_they_allow(room: tuple[Animator, Room]) -> None:
+async def test_a_person_far_to_the_side_turns_the_head_as_far_as_a_head_turns_before_the_body(
+    room: tuple[Animator, Room],
+) -> None:
     animator, people = room
-    people.voice = -80
-    people.faces = [(-60, 30)]
+    people.voice = -100
+    people.faces = [(-80, 40)]
     wake(animator)
-    await settled(people, -LIMITS.angle_deg)
-    await held(people, -LIMITS.angle_deg)
-    assert all(abs(p.yaw) <= LIMITS.angle_deg and abs(p.pitch) <= LIMITS.angle_deg for p in people.robot.targets)
+    await settled(people, -GAZE_YAW_DEG)
+    await held(people, -GAZE_YAW_DEG)
+    assert all(abs(p.yaw) <= GAZE_YAW_DEG and abs(p.pitch) <= LIMITS.tilt_deg for p in people.robot.targets)
 
 
 async def test_a_noisy_voice_from_one_place_keeps_the_head_still(room: tuple[Animator, Room]) -> None:

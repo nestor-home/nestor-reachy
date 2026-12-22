@@ -114,9 +114,35 @@ class FakeMini:
         self.exited = True
 
 
+STEWART = [(-0.84, 1.40), (-1.40, 1.22), (-0.84, 1.40), (-1.40, 0.84), (-1.22, 1.40), (-1.40, 0.84)]  # the SDK's URDF
+
+
+KINEMATICS: list["FakeKinematics"] = []
+
+
+class FakeKinematics:
+    """The SDK's analytical kinematics as far as the driver uses them: the head's six motors at the pose's z / 10 rad
+    (NaN where it has no solution), after the body's yaw."""
+
+    def __init__(self, *, automatic_body_yaw: bool) -> None:
+        self.automatic_body_yaw = automatic_body_yaw
+        self.body_yaws: list[float] = []
+        KINEMATICS.append(self)
+
+    def ik(self, head: dict[str, float], body_yaw: float) -> Any:
+        self.body_yaws.append(body_yaw)
+        joint = float("nan") if head["z"] > 30 else head["z"] / 10
+        return np.array([body_yaw, *[joint] * 6])
+
+
 @pytest.fixture
-def sdk(monkeypatch: pytest.MonkeyPatch) -> list[FakeMini]:
+def sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> list[FakeMini]:
     made: list[FakeMini] = []
+    joints = "".join(f'<joint name="stewart_{i}" type="revolute"><limit lower="{low}" upper="{high}"/></joint>'
+                     for i, (low, high) in enumerate(STEWART, start=1))  # fmt: skip
+    (tmp_path / "robot.urdf").write_text(f'<robot name="reachy_mini">{joints}</robot>')
+    monkeypatch.setitem(sys.modules, "reachy_mini.kinematics", SimpleNamespace(AnalyticalKinematics=FakeKinematics))
+    monkeypatch.setitem(sys.modules, "reachy_mini.utils.constants", SimpleNamespace(URDF_ROOT_PATH=str(tmp_path)))
 
     def mini(**options: Any) -> FakeMini:
         made.append(FakeMini(**options))
@@ -154,6 +180,18 @@ async def test_the_robot_is_driven_through_the_safety_policy(sdk: list[FakeMini]
     assert target[0] == "set" and target[1]["roll"] == pytest.approx(0.5) and target[1]["degrees"] and target[1]["mm"]
     assert lie_down == ("goto", SLEEP_HEAD, list(SLEEP.antennas), SOFT_S, None)
     assert start[4] is None, "the body is never turned"
+
+
+def test_the_head_reaches_a_pose_when_the_sdks_kinematics_put_every_motor_within_its_range(
+    sdk: list[FakeMini],
+) -> None:
+    robot = ReachyMiniRobot(FakeMini())
+    assert robot.reaches(Pose(z=5)) and robot.reaches(Pose(z=-8)), "every motor within its range"
+    assert not robot.reaches(Pose(z=9)), "one past its upper bound (0.84 rad)"
+    assert not robot.reaches(Pose(z=-15)), "past its lower bound"
+    assert not robot.reaches(Pose(z=40)), "no solution at all"
+    kinematics = KINEMATICS[-1]
+    assert not kinematics.automatic_body_yaw and set(kinematics.body_yaws) == {0.0}, "the body facing ahead"
 
 
 async def test_without_a_daemon_there_is_no_body(daemon: Daemon) -> None:
@@ -359,7 +397,10 @@ async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_as_
 
     chirp = tmp_path / "chirp.ogg"
     soundfile.write(chirp, np.full((800, 2), 0.25), 8000)
-    moves = {"laughing2": FakeMove(12, 2.0, chirp), "amazed1": FakeMove(30, 0.5, None)}  # the second, beyond reach
+    moves = {
+        "laughing2": FakeMove(12, 2.0, chirp),
+        "enthusiastic2": FakeMove(45, 0.5, None),
+    }  # the second, beyond the limits
 
     class Library:
         def __init__(self, name: str) -> None:
@@ -380,7 +421,9 @@ async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_as_
     assert 11.5 < max(p.roll for p in joy.samples) < 12.5, "the recording, as large as it was"
     assert peak_speeds(joy.samples, 1 / CLIP_HZ).angle_deg_s > 140, "and as quick"
     assert joy.sound is not None and joy.sound.rate == 8000 and len(joy.sound.pcm) == 1600, "its sound, mono"
-    assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], "beyond reach: the drawn one"
+    assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], (
+        "beyond the robot's limits: the drawn one"
+    )
     assert expressions[Expression.SIGH] == EXPRESSIONS[Expression.SIGH], "missing: the drawn one"
 
 

@@ -55,15 +55,16 @@ volume is the SDK's own `volume` tool. Each move is a target like any other: wit
 and stopped by the emergency stop. A move answers once it has been shown, or fails when
 it could not be shown to its end: motors off, link lost, or another move in its place.
 
-The robot moves at the speed it allows: no speed limit of our own, only what its motors can do. Every
-move goes from still back to still, and a target that jumps (one move replacing another, a late
-frame, the first after waking) is joined smoothly in 0.3 s, never sent as a jump. Joy, excited and
-thoughtful play Pollen's recorded emotions
+The robot moves at the speed and over the range it allows: no limit of our own, only what its motors
+can do and the head's range as the SDK documents and computes it. Every move goes from still back to
+still, and a target that jumps (one move replacing another, a late frame, the first after waking) is
+joined smoothly in 0.3 s, never sent as a jump. Joy, excited, thoughtful and sigh play Pollen's
+recorded emotions
 ([reachy-mini-emotions-library](https://huggingface.co/datasets/pollen-robotics/reachy-mini-emotions-library),
-from the cache the daemon fills, else downloaded once) as recorded, at their own speed, with their
-sounds: a light laugh, looking up for an idea, amazement. Most of the library takes the head further
-than the robot's limits from where it is, and is not used. Without the library, and for sigh, whisper
-and ahem, the drawn moves play. A move's sound never plays over the voice.
+from the cache the daemon fills, else downloaded once) as recorded, at their own speed and size, with
+their sounds: a light laugh, excitement for good news, looking up for an idea, a resigned "OK". Only
+the body's turn in them is left out, as the body never turns. Without the library, and for whisper
+and ahem, which no recording matches, the drawn moves play. A move's sound never plays over the voice.
 
 ## Attending to the person
 
@@ -74,7 +75,7 @@ From then on, only that person: a voice close to them moves them (they walk), an
 speech-gated, until it sleeps, then listens all around again. Once the exchange goes on, the head turns
 to them, then onto their face when it has a camera (`--camera`). The faces are found on the robot
 (Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for this. The
-head only turns (the body never does), within its usual limits. While it speaks, it does
+head turns up to 45° to either side (the body never turns). While it speaks, it does
 not follow voices (its own comes from its speaker). Asleep, it reads nothing and looks ahead. Without
 the array (the simulator, or the driver on another machine than the robot's USB), the head keeps its
 usual attitudes.
@@ -129,11 +130,14 @@ service manager all the same.
 
 Safety lives on the device:
 
-- every target is clamped to the motion limits and moves no faster than 60°/s, 30 mm/s and 4 rad/s
-  for the antennas (woken with its motors on, the head comes up in about 0.3 s);
+- every target is held within the robot's range: Pollen's documented limits (roll and pitch ±40°,
+  yaw ±65° with the body facing ahead), then the head's reach as a whole, from the SDK's own
+  kinematics and the motors' ranges (a pose out of reach is brought back to the farthest one on the
+  way: the daemon would only log it and leave the head where it was); it is never sent as a jump nor
+  faster than the motors can move;
 - started, the motors turn on and the head goes to rest from wherever it is, in 2 s or longer when the
   way is long, without turning the body; stopped (Ctrl-C, SIGTERM, a crash, a lost connection), it lies
-  down on the body the same way (about 3 s from rest), then the motors turn off, even when lying down
+  down on the body the same way, then the motors turn off, even when lying down
   failed; a second Ctrl-C or SIGTERM turns them off at once;
 - the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
 - asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,

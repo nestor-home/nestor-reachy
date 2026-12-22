@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from nestor_satellite import Attention, Behavior, Expression, Use
 
-from nestor_reachy import CEILING, REST, Animator, SafeRobot, connect
+from nestor_reachy import CEILING, REST, Animator, Pose, SafeRobot, connect
 from nestor_reachy.motion import JOIN_S
 from nestor_reachy.pose import ASLEEP, EXPRESSIONS, FULL, MIN_JERK_PEAK, SLEEP, base
 from nestor_reachy.robot import SOFT_S
@@ -129,6 +129,21 @@ async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_dow
     falls = [abs(b[2] - a[2]) / (b[0] - a[0]) for a, b in zip(samples, samples[5:], strict=False)]
     soft = MIN_JERK_PEAK * abs(REST.z - SLEEP.z) / SOFT_S
     assert max(falls) < soft * 1.4, f"the head went down at {max(falls):.0f} mm/s"
+
+
+async def test_a_target_out_of_reach_takes_the_head_as_far_as_it_reaches(daemon: tuple[SafeRobot, Any]) -> None:
+    """The daemon leaves the head where it was on a pose its kinematics cannot solve: P1 sends the farthest one on the
+    way instead."""
+    robot, mini = daemon
+    try:
+        await robot.start()
+        for _ in range(60):  # about half of the way is within reach: up to 8 mm high
+            await robot.set_target(Pose(roll=40, pitch=-40, z=20, antennas=REST.antennas))
+            await asyncio.sleep(1 / 30)
+        _, height, _ = await read(mini)
+    finally:
+        await robot.close()
+    assert height > REST.z + 8, f"the head stayed {height:.0f} mm high"
 
 
 async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_a_halt_freezes_it(

@@ -3,7 +3,7 @@ import math
 
 from nestor_satellite import Behavior, Expression
 
-from nestor_reachy import LIMITS, Limits, Pose
+from nestor_reachy import Limits, Pose
 from nestor_reachy.motion import Follower, Joiner
 from nestor_reachy.pose import (
     ASLEEP,
@@ -118,12 +118,14 @@ def test_a_recording_within_reach_plays_as_recorded_then_back_to_still() -> None
     assert clip.duration >= 2.0
 
 
-def test_a_recording_beyond_reach_is_left_out() -> None:
-    assert recorded(recording(amplitude=25, hz=0.5), 100) is None, "clamped, it would not be what was recorded"
+def test_a_recording_beyond_the_robots_limits_is_left_out() -> None:
+    assert recorded(recording(amplitude=45, hz=0.5), 100) is None, "clamped, it would not be what was recorded"
     assert recorded([Pose()], 100) is None
 
 
 def test_clamping_holds_any_pose_within_limits_and_drops_nonsense() -> None:
-    wild = Pose(roll=90, pitch=-90, yaw=float("nan"), z=50, antennas=(-3.0, float("inf")))
-    assert wild.clamped(Limits(angle_deg=10, z_mm=5, antenna_rad=0.5)) == Pose(10, -10, 0.0, 5, (-0.5, 0.0))
-    assert all(abs(a) <= LIMITS.antenna_rad for p in IDENTIFY.samples for a in (REST + p).clamped().antennas)
+    wild = Pose(roll=90, pitch=-90, yaw=float("nan"), z=50, antennas=(1.5, float("inf")), x=-40, y=10)
+    limits = Limits(tilt_deg=10, yaw_deg=30, shift_mm=20, z_mm=(-30, 5), antenna_raised_rad=3, antenna_hanging_rad=0.5)
+    assert wild.clamped(limits) == Pose(10, -10, 0.0, 5, (0.5, 0.0), x=-20, y=10)
+    raised = Pose(antennas=(-2.9, 2.9), yaw=-50)
+    assert raised.clamped(limits) == Pose(antennas=(-2.9, 2.9), yaw=-30), "raised further than they hang forward"

@@ -1,8 +1,11 @@
 """The motors behind a small port, and the only way to reach them: `SafeRobot` holds the motor safety policy.
 
-- P1. Every target is clamped to `Limits`, and never sent as a jump: the SDK sends a target to the motors as it is,
-  without moving through the way, so a target that jumps (one move replacing another, a frame late) is joined in
-  minimum jerk (`motion.Joiner`), and nothing moves faster than `CEILING`, what the motors can do.
+- P1. Every target is clamped to `Limits`, the robot's range axis by axis, then brought back within the head's
+  reach as a whole when it is not (`Robot.reaches`, the SDK's own kinematics: the Stewart platform couples its
+  axes, and the daemon would only log a pose it cannot reach and leave the head where it was). It is never sent as a
+  jump: the SDK sends a target to the motors as it is, without moving through the way, so a target that jumps (one
+  move replacing another, a frame late) is joined in minimum jerk (`motion.Joiner`), and nothing moves faster than
+  `CEILING`, what the motors can do.
 - P2. Started, the motors are turned on (the SDK pins their targets to the present pose first), then the head goes
   from where it is to rest in minimum jerk, in 2 s or longer when the way is long, wherever a hand left it. The body
   is never turned.
@@ -20,7 +23,7 @@ The head's senses come with the connection: the microphone array's direction of 
 it (`HeadCamera`, the robot's or the simulator's render) and the faces found in it by Pollen's YuNet detector
 (`HeadEyes`), on the device. A sense that gives nothing is left out, logged once: the satellite runs without it. So
 are Pollen's recorded emotions (`pollen-robotics/reachy-mini-emotions-library`, from the Hugging Face cache the
-daemon fills, else downloaded once): the ones chosen (`RECORDED`) play as recorded when within reach
+daemon fills, else downloaded once): the ones chosen (`RECORDED`) play as recorded when within `Limits`
 (`pose.recorded`), in place of drawn expressions.
 
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
@@ -37,6 +40,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 import httpx
 from nestor_satellite import Camera, Expression, Frame, PixelFormat
@@ -55,6 +59,7 @@ from nestor_reachy.pose import (
     Sound,
     Speeds,
     Vocabulary,
+    lerp,
     recorded,
     travel_s,
 )
@@ -65,16 +70,18 @@ DAEMON = "http://127.0.0.1:8000"
 ANTENNA_MOTORS = ("right_antenna", "left_antenna")  # the SDK's names for them
 SOFT_S = 2.0  # P2, P3: the shortest time the head takes to rise to rest or to lie down
 STALL_S = 0.1  # P1: a frame later than this is a jump, joined
+REACH_STEPS = 6  # P1: a pose out of reach is brought back to within 1/64 of the way to it
 FRAME_WAIT_S = 3.0  # the camera gives an image within this, or it gives none
 DETECT_WIDTH = 320  # faces are looked for in an image about this wide (the detector's cost grows with it)
 RECORDED_HZ = 50  # a recorded emotion is read this many times a second
-# Pollen's recorded emotions played for an expression: a small set, each within reach of where the head is (most of
-# the library sweeps the head or the antennas well beyond it; none within reach sighs, whispers or clears its throat:
-# those stay drawn).
+# Pollen's recorded emotions played for an expression, one where one truly matches (none whispers or clears its
+# throat: those stay drawn). Each plays its head and antennas as recorded; the body's yaw (up to 9° in these) is left
+# out, as the body never turns.
 RECORDED = {
     Expression.JOY: "laughing2",  # a light laugh
+    Expression.EXCITED: "enthusiastic2",  # excitement for good news
     Expression.THOUGHTFUL: "thoughtful2",  # looking up for an idea
-    Expression.EXCITED: "amazed1",  # discovering something extraordinary
+    Expression.SIGH: "resigned1",  # a sad yes, a grumpy "OK"
 }
 BEAM_SPREAD_DEG = 10.0  # the two fixed beams, either side of the person: one hears them as they move a little
 
@@ -85,6 +92,10 @@ class Robot(ABC):
     @abstractmethod
     async def present(self) -> Pose:
         """Where the head and antennas are now, motors on or off."""
+
+    @abstractmethod
+    def reaches(self, pose: Pose) -> bool:
+        """Whether the head can take `pose` as a whole, the body facing ahead; quick enough for every frame."""
 
     @abstractmethod
     async def set_target(self, pose: Pose, *, head: bool = True) -> None:
@@ -127,6 +138,7 @@ class SafeRobot:
         self._robot, self._limits, self._ceiling, self._clock = robot, limits, ceiling, clock
         self._at: Pose | None = None  # the last target, while the motors hold it
         self._joiner = Joiner(REST, ceiling)
+        self._reached = REST  # the last target within reach
         self._head = False  # the head's motors hold `_at` too, not only the antennas'
         self._sent_at = 0.0
         self._powered = True  # the motors may be on: not yet turned off (the daemon turns them on when it starts)
@@ -154,7 +166,7 @@ class SafeRobot:
         await self._command(lambda: self._robot.torque(True))
         await self._command(lambda: self._robot.goto(REST, self._soft_s(present, REST)))
         if not self.halted:
-            self._at, self._head, self._sent_at = REST, True, self._clock()
+            self._at, self._head, self._sent_at, self._reached = REST, True, self._clock(), REST
             self._joiner = Joiner(REST, self._ceiling)
 
     async def perk(self) -> None:
@@ -174,14 +186,24 @@ class SafeRobot:
             return
         now = self._clock()
         wanted = pose.clamped(self._limits)
-        if not self._head:
-            wanted = replace(self._at, antennas=wanted.antennas)
+        wanted = self._within_reach(wanted) if self._head else replace(self._at, antennas=wanted.antennas)
         step = self._joiner.step(wanted, min(now - self._sent_at, STALL_S))
         if step != self._at:
             head = self._head
             await self._command(lambda: self._robot.set_target(step, head=head))
         if not self.halted:
             self._at, self._sent_at = step, now
+
+    def _within_reach(self, wanted: Pose) -> Pose:
+        """`wanted`, or the farthest pose within reach on the way to it from the last one within reach."""
+        if not self._robot.reaches(wanted):
+            reached, low, high = self._reached, 0.0, 1.0
+            for _ in range(REACH_STEPS):
+                middle = (low + high) / 2
+                low, high = (middle, high) if self._robot.reaches(lerp(reached, wanted, middle)) else (low, middle)
+            wanted = lerp(reached, wanted, low)
+        self._reached = wanted
+        return wanted
 
     async def rest(self) -> None:
         """P3, P5: the head (or the antennas alone, `perk`ed) lies down softly, then the motors are off."""
@@ -239,7 +261,17 @@ class ReachyMiniRobot(Robot):
     """A `reachy_mini.ReachyMini` connection; calls block, so they run in a thread."""
 
     def __init__(self, mini: Any) -> None:
+        from reachy_mini.kinematics import AnalyticalKinematics
+        from reachy_mini.utils.constants import URDF_ROOT_PATH
+
         self._mini = mini
+        # The daemon's own kinematics (its default engine), the body facing ahead as the driver keeps it.
+        self._kinematics = AnalyticalKinematics(automatic_body_yaw=False)
+        self._ranges = _stewart_ranges(f"{URDF_ROOT_PATH}/robot.urdf")
+
+    def reaches(self, pose: Pose) -> bool:
+        joints = self._kinematics.ik(_head(pose), body_yaw=0.0)[1:]
+        return all(low <= joint <= high for joint, (low, high) in zip(joints, self._ranges, strict=True))
 
     async def present(self) -> Pose:
         def read() -> Pose:
@@ -271,19 +303,33 @@ class ReachyMiniRobot(Robot):
             await asyncio.to_thread(self._mini.__exit__, None, None, None)
 
 
+def _stewart_ranges(urdf: str) -> list[tuple[float, float]]:
+    """The ranges of the head's six motors (radians, as the kinematics give them), from the SDK's description of the
+    robot: the limits Pollen measured on it (also in its `hardware_config.yaml`)."""
+    limits = {joint.get("name"): joint.find("limit") for joint in ElementTree.parse(urdf).getroot().iter("joint")}
+    ranges = []
+    for i in range(1, 7):
+        limit = limits[f"stewart_{i}"]
+        assert limit is not None, f"stewart_{i} has no range"
+        ranges.append((float(limit.get("lower", "nan")), float(limit.get("upper", "nan"))))
+    return ranges
+
+
 def pose_of(head: Any, antennas: Any) -> Pose:
     """A `Pose` from the SDK's 4x4 head pose (rotated as `create_head_pose` does, in metres) and antenna joints."""
     roll = math.atan2(head[2][1], head[2][2])
     pitch = -math.asin(max(-1.0, min(1.0, head[2][0])))
     yaw = math.atan2(head[1][0], head[0][0])
+    x, y, z = (float(head[i][3]) * 1000 for i in range(3))
     right, left = antennas
-    return Pose(*map(math.degrees, (roll, pitch, yaw)), float(head[2][3]) * 1000, (float(right), float(left)))
+    return Pose(*map(math.degrees, (roll, pitch, yaw)), z, (float(right), float(left)), x, y)
 
 
 def _head(pose: Pose) -> Any:
     from reachy_mini.utils import create_head_pose
 
-    return create_head_pose(z=pose.z, roll=pose.roll, pitch=pose.pitch, yaw=pose.yaw, mm=True, degrees=True)
+    return create_head_pose(x=pose.x, y=pose.y, z=pose.z, roll=pose.roll, pitch=pose.pitch, yaw=pose.yaw, mm=True,
+                            degrees=True)  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -504,7 +550,7 @@ def _vocabulary() -> Vocabulary:
                 logger.info("the recorded emotion %s cannot be read (%s): the drawn one stays", name, error)
                 continue
             if clip is None:
-                logger.info("the recorded emotion %s goes beyond reach: the drawn one stays", name)
+                logger.info("the recorded emotion %s goes beyond the robot's limits: the drawn one stays", name)
             else:
                 expressions[expression] = clip
     return Vocabulary(expressions)

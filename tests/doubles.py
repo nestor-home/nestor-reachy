@@ -30,7 +30,7 @@ def peak_speeds(poses: Iterable[Pose], dt: float) -> Speeds:
 
 def within(speeds: Speeds, limit: Speeds) -> bool:
     eps = 1e-6
-    return (speeds.angle_deg_s <= limit.angle_deg_s + eps and speeds.z_mm_s <= limit.z_mm_s + eps
+    return (speeds.angle_deg_s <= limit.angle_deg_s + eps and speeds.mm_s <= limit.mm_s + eps
             and speeds.antenna_rad_s <= limit.antenna_rad_s + eps)  # fmt: skip
 
 
@@ -46,9 +46,10 @@ class RecordingRobot(Robot):
     """The motors as calls: every target, and every motion or torque change in `events`, in order (the antennas' alone
     marked so); the head is `at` the last pose it was sent to (at rest to begin with), a target of the antennas alone
     moving only them. A motion named in `waits` waits for its event before it is done; one named in `breaks` raises;
-    with a `clock`, a motion takes its duration."""
+    with a `clock`, a motion takes its duration. The head reaches any pose but those `beyond` says it cannot."""
 
     def __init__(self, *, clock: Clock | None = None) -> None:
+        self.beyond: Callable[[Pose], bool] = lambda _: False
         self.breaks: set[str] = set()
         self.waits: dict[str, asyncio.Event] = {}
         self.clock = clock
@@ -60,6 +61,9 @@ class RecordingRobot(Robot):
     async def present(self) -> Pose:
         await self._call("present")
         return self.at
+
+    def reaches(self, pose: Pose) -> bool:
+        return not self.beyond(pose)
 
     async def set_target(self, pose: Pose, *, head: bool = True) -> None:
         await self._call("set")

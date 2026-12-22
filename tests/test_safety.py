@@ -28,7 +28,7 @@ FAST = Speeds(1e9, 1e9, 1e9)
 
 async def test_every_target_is_clamped_whatever_computed_it() -> None:
     clock, motors = Clock(), RecordingRobot()
-    limits = Limits(angle_deg=15, z_mm=5, antenna_rad=0.5)
+    limits = Limits(tilt_deg=15, yaw_deg=15, shift_mm=5, z_mm=(-5, 5), antenna_raised_rad=2, antenna_hanging_rad=0.5)
     robot = SafeRobot(motors, limits, FAST, clock=clock)
     await robot.start()
     for _ in range(30):
@@ -36,6 +36,18 @@ async def test_every_target_is_clamped_whatever_computed_it() -> None:
         await robot.set_target(Pose(roll=40, z=-9, antennas=(1.0, -1.0)))
     assert all(p == p.clamped(limits) for p in motors.targets)
     assert motors.targets[-1] == Pose(roll=15, z=-5, antennas=(0.5, -0.5))
+
+
+async def test_a_pose_the_head_cannot_reach_as_a_whole_is_brought_back_within_reach() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    motors.beyond = lambda pose: pose.yaw > 10 + pose.z  # the axes coupled: lower, it turns less
+    robot = SafeRobot(motors, clock=clock)
+    await robot.start()
+    for _ in range(30):
+        clock.now += FRAME
+        await robot.set_target(REST + Pose(yaw=30))
+    assert all(motors.reaches(pose) for pose in motors.targets), "never sent out of reach"
+    assert 5.5 < motors.at.yaw <= 6, "as far as it reaches on the way"
 
 
 async def test_a_target_that_jumps_is_joined_never_sent_as_a_jump_nor_faster_than_the_motors_can() -> None:

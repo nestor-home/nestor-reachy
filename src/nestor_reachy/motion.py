@@ -24,7 +24,7 @@ ACCELERATE_S = 0.25  # the slow layer reaches its full speed in this time, and s
 JOIN_S = 0.3  # a jump is joined over this time
 # A target further than this from where its motion was heading is a jump (degrees for the head's turns, mm for its
 # height, radians for the antennas): at 30 frames a second, 19 of 20 of Pollen's recorded emotions stray less.
-JUMP = (8.0, 8.0, 8.0, 6.0, 0.4, 0.4)
+JUMP = (8.0, 8.0, 8.0, 6.0, 0.4, 0.4, 6.0, 6.0)
 SETTLE_S = 0.15  # near its goal, it closes 63 % of the gap in this time
 SUBSTEP_S = 1 / 120
 HEARD_AFTER_S = 0.1  # a sound written to the speaker is heard this much later (its buffer)
@@ -44,7 +44,7 @@ class Follower:
     def reset(self, at: Pose) -> None:
         """At `at`, still."""
         self._x = list(axes(at))
-        self._v = [0.0] * 6
+        self._v = [0.0] * len(self._x)
 
     def step(self, goal: Pose, dt: float) -> Pose:
         """Where it is `dt` seconds on, heading for `goal`."""
@@ -68,7 +68,7 @@ class Joiner:
     def __init__(self, at: Pose, ceiling: Speeds = CEILING) -> None:
         self._ceiling = ceiling
         self._sent = self._target = at
-        self._velocity = (0.0,) * 6  # how the target was moving, per axis
+        self._velocity = (0.0,) * len(JUMP)  # how the target was moving, per axis
         self._gap = ZERO  # the last jump, as it was then
         self._since = JOIN_S
 
@@ -78,7 +78,7 @@ class Joiner:
         was, now = axes(self._target), axes(target)
         heading = zip(was, now, self._velocity, JUMP, strict=True)
         if any(abs(b - (a + v * dt)) > jump for a, b, v, jump in heading):
-            self._gap, self._since, self._velocity = self._sent - target, 0.0, (0.0,) * 6
+            self._gap, self._since, self._velocity = self._sent - target, 0.0, (0.0,) * len(JUMP)
         else:
             self._since += dt
             self._velocity = tuple((b - a) / dt for a, b in zip(was, now, strict=True)) if dt else self._velocity
