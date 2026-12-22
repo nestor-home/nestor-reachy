@@ -1,6 +1,6 @@
 """The motors behind a small port, and the only way to reach them: `SafeRobot` holds the motor safety policy.
 
-- P1. Every target is clamped to `Limits`, the robot's range axis by axis, then brought back within the head's
+- P1. Every target is clamped to `LIMITS`, the robot's range axis by axis, then brought back within the head's
   reach as a whole when it is not (`Robot.reaches`, the SDK's own kinematics: the Stewart platform couples its
   axes, and the daemon would only log a pose it cannot reach and leave the head where it was). It is never sent as a
   jump: the SDK sends a target to the motors as it is, without moving through the way, so a target that jumps (one
@@ -38,6 +38,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -48,7 +49,7 @@ from nestor_satellite import Camera, Expression, Frame, PixelFormat
 
 from nestor_reachy.gaze import Ears, Eyes
 from nestor_reachy.motion import Joiner
-from nestor_reachy.pose import CLIP_HZ, EXPRESSIONS, REST, Clip, Pose, Sound, lerp, recorded
+from nestor_reachy.pose import CLIP_HZ, EXPRESSIONS, REST, Clip, Pose, lerp, recorded
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,15 @@ class Robot(ABC):
         """Release the connection."""
 
 
+class Power(Enum):
+    """Which motors hold what (`SafeRobot.power`)."""
+
+    ON = "on"  # all on, the head not yet held: as the daemon starts, or rising to rest (`start`)
+    UP = "up"  # all on, holding the targets
+    ANTENNAS = "antennas"  # the antennas' alone, holding theirs; the head lies where it lay (`perk`)
+    OFF = "off"  # all off, the head lying (`rest`)
+
+
 class SafeRobot:
     """Whatever computed the pose, the motors never get a target beyond `LIMITS` or out of reach, a jump, nor one
     faster than `CEILING`.
@@ -114,57 +124,43 @@ class SafeRobot:
 
     def __init__(self, robot: Robot, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._robot, self._clock = robot, clock
-        self._joiner: Joiner | None = None  # what was last sent, while the motors hold it
+        self.power = Power.ON  # the daemon turns the motors on when it starts
+        self._joiner = Joiner(REST)  # what was last sent, while `UP` or `ANTENNAS`
         self._reached = REST  # the last target within reach
-        self._head = False  # the head's motors hold the targets too, not only the antennas'
         self._sent_at = 0.0
-        self._powered = True  # the motors may be on: not yet turned off (the daemon turns them on when it starts)
         self._turn = asyncio.Lock()  # one command at a time, in the order asked
         self._commands: set[asyncio.Task[Any]] = set()  # carried out even when their callers are gone
-        self._halting: asyncio.Future[None] | None = None
         self.halted = False
-
-    @property
-    def holding(self) -> bool:
-        """The motors are on and hold the last target, the head's included: the next one is sent at once."""
-        return self._joiner is not None and self._head
-
-    @property
-    def perked(self) -> bool:
-        """The antennas alone are on (`perk`): they follow the targets, the head lies where it is."""
-        return self._joiner is not None and not self._head
 
     async def start(self) -> None:
         """P2: the motors on, then the head from where it is to rest, softly."""
-        self._powered = True  # from the moment it is asked: a soft stop then turns them off, whatever came next
+        self.power = Power.ON  # from the moment it is asked: stopped while it rises, the whole head lies down
         await self._command(lambda: self._robot.torque(True))
         await self._command(lambda: self._robot.goto(REST, SOFT_S))
-        self._hold(REST, head=True)
+        if self.power is Power.ON:
+            self._hold(REST, Power.UP)
 
     async def perk(self) -> None:
         """P5: the antennas' motors on, the head's left off where it lies; quick, as nothing heavy moves."""
-        self._powered = True
+        self.power = Power.ANTENNAS  # from the moment it is asked: stopped meanwhile, the antennas fold
         present = await self._command(self._robot.present)
         await self._command(lambda: self._robot.torque(True, head=False))
-        if present is not None:
-            self._hold(present, head=False)
+        if present is not None and self.power is Power.ANTENNAS:
+            self._hold(present, Power.ANTENNAS)
 
-    def _hold(self, at: Pose, *, head: bool) -> None:
-        if not self.halted:
-            self._joiner, self._head, self._sent_at, self._reached = Joiner(at), head, self._clock(), at
+    def _hold(self, at: Pose, power: Power) -> None:
+        self.power, self._joiner, self._sent_at, self._reached = power, Joiner(at), self._clock(), at
 
     async def set_target(self, pose: Pose) -> None:
-        """P1; nothing is sent until `start` has raised the head (P2, P5), the antennas' alone once `perk`ed."""
-        joiner = self._joiner
-        if joiner is None:
+        """P1; sent only while `UP`, the antennas' alone while `ANTENNAS`."""
+        if self.power not in (Power.UP, Power.ANTENNAS):
             return
-        now, sent = self._clock(), joiner.sent
+        now, sent, head = self._clock(), self._joiner.sent, self.power is Power.UP
         wanted = pose.clamped()
-        wanted = self._within_reach(wanted) if self._head else replace(sent, antennas=wanted.antennas)
-        step = joiner.step(wanted, min(now - self._sent_at, STALL_S))
+        wanted = self._within_reach(wanted) if head else replace(sent, antennas=wanted.antennas)
+        step = self._joiner.step(wanted, min(now - self._sent_at, STALL_S))
         self._sent_at = now
         if step != sent:
-            head = self._head
             await self._command(lambda: self._robot.set_target(step, head=head))
 
     def _within_reach(self, wanted: Pose) -> Pose:
@@ -179,30 +175,29 @@ class SafeRobot:
         return wanted
 
     async def rest(self) -> None:
-        """P3, P5: the head (or the antennas alone, `perk`ed) lies down softly, then the motors are off."""
-        head = self._head or self._joiner is None
-        self._joiner, self._head = None, False
-        if not self._powered:
+        """P3, P5: the head (the antennas alone when `ANTENNAS`) lies down softly, then the motors are off."""
+        power, self.power = self.power, Power.OFF
+        if power is Power.OFF:
             return
         try:
-            await self._command(lambda: self._robot.lie_down(SOFT_S, head=head))
+            await self._command(lambda: self._robot.lie_down(SOFT_S, head=power is not Power.ANTENNAS))
         finally:  # lying down failed or not, the motors go off
             await self._command(lambda: self._robot.torque(False))
-            if not self.halted:
-                self._powered = False
 
     def halt(self) -> None:
         """P4: the motors off now, without a motion, for good. Latched at once: nothing is sent after this call."""
         if not self.halted:
-            self.halted, self._joiner = True, None
-            self._halting = asyncio.ensure_future(self._robot.torque(False))
+            self.halted, self.power = True, Power.OFF
+            halting = asyncio.ensure_future(self._robot.torque(False))
+            self._commands.add(halting)
+            halting.add_done_callback(self._commands.discard)
 
     async def close(self) -> None:
-        """P3, then the connection released; a lost robot is released all the same."""
+        """P3, then the connection released once every command is carried out; a lost robot is released all the
+        same."""
         with contextlib.suppress(Exception):
             await self.rest()
-        if self._halting is not None:
-            await asyncio.gather(self._halting, return_exceptions=True)
+        await asyncio.gather(*self._commands, return_exceptions=True)
         await self._robot.close()
 
     async def _command[T](self, send: Callable[[], Awaitable[T]]) -> T | None:
@@ -492,6 +487,10 @@ def _ears() -> Ears | None:
     if not doa.available:
         logger.info("no microphone array direction: the head does not turn toward voices")
         return None
+    try:  # all around to begin with: a driver that died while focused left its beams fixed in the array
+        doa.respeaker.write("AEC_FIXEDBEAMSONOFF", [0.0])
+    except Exception as error:
+        logger.warning("the microphone array's beams cannot be steered (%s): it listens as it was left", error)
     return ArrayEars(doa)
 
 
@@ -508,32 +507,26 @@ def _eyes(head: HeadCamera, media: Any) -> Eyes | None:
 
 
 def _recorded(expressions: dict[Expression, Clip]) -> None:
-    """Pollen's recordings chosen (`RECORDED`) in `expressions`, over the drawn ones, as each is read: only their files
-    (a move and its sound), from the cache, else downloaded. Without them, the drawn ones stay."""
+    """Pollen's recordings chosen (`RECORDED`) in `expressions`, over the drawn ones, as each is read: their moves
+    alone (silent: the assistant's voice always comes first), from the cache, else downloaded. Without them, the drawn
+    ones stay."""
     try:
         from huggingface_hub import snapshot_download
-        from reachy_mini.motion.recorded_move import DEFAULT_EMOTIONS_DATASET, SOUND_EXTENSIONS, RecordedMove
+        from reachy_mini.motion.recorded_move import DEFAULT_EMOTIONS_DATASET, RecordedMove
 
-        wanted = [f"{name}.*" for name in RECORDED.values()]
-        try:
-            folder = Path(snapshot_download(DEFAULT_EMOTIONS_DATASET, repo_type="dataset", token=False,
-                                            allow_patterns=wanted, local_files_only=True))  # fmt: skip
-            if not all((folder / f"{name}.json").exists() for name in RECORDED.values()):
-                raise FileNotFoundError(folder)
-        except Exception:  # not all cached: fetch these files alone
-            folder = Path(snapshot_download(DEFAULT_EMOTIONS_DATASET, repo_type="dataset", token=False,
-                                            allow_patterns=wanted))  # fmt: skip
+        wanted = [f"{name}.json" for name in RECORDED.values()]  # these files alone; cached, offline as well
+        folder = Path(snapshot_download(DEFAULT_EMOTIONS_DATASET, repo_type="dataset", token=False,
+                                        allow_patterns=wanted))  # fmt: skip
     except Exception as error:
         logger.info("no recorded emotions (%s): the robot shows its drawn expressions", error)
         return
     for expression, name in RECORDED.items():
         try:
             move = RecordedMove(json.loads((folder / f"{name}.json").read_text()))
-            sound = next((path for ext in SOUND_EXTENSIONS if (path := folder / f"{name}{ext}").exists()), None)
             samples = [
                 pose_of(*move.evaluate(k / CLIP_HZ)[:2]) for k in range(math.ceil(move.timestamps[-1] * CLIP_HZ))
             ]
-            clip = recorded(samples, _sound(sound))
+            clip = recorded(samples)
         except Exception as error:
             logger.info("the recorded emotion %s cannot be read (%s): the drawn one stays", name, error)
             continue
@@ -541,16 +534,6 @@ def _recorded(expressions: dict[Expression, Clip]) -> None:
             logger.info("the recorded emotion %s goes beyond the robot's limits: the drawn one stays", name)
         else:
             expressions[expression] = clip
-
-
-def _sound(path: Any) -> Sound | None:
-    """A sound file as 16-bit mono PCM, its channels mixed."""
-    if path is None:
-        return None
-    import soundfile
-
-    pcm, rate = soundfile.read(str(path), dtype="int16", always_2d=True)
-    return Sound(pcm.mean(axis=1).astype("<i2").tobytes(), int(rate))
 
 
 async def stop(url: str = DAEMON) -> bool:

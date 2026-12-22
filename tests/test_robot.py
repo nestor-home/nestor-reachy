@@ -366,6 +366,7 @@ async def test_the_array_listens_toward_a_direction_then_all_around_again(
     monkeypatch.setitem(sys.modules, "reachy_mini.media.audio_doa", SimpleNamespace(AudioDoA=lambda: array))
     reachy = await connect(daemon.url)
     assert reachy is not None and reachy.ears is not None
+    assert array.respeaker.written == [("AEC_FIXEDBEAMSONOFF", [0])], "all around, however a crash left it"
     await reachy.ears.focus(30.0)  # to its left, as the direction of arrival says it
     written = dict(array.respeaker.written)
     azimuths = written["AEC_FIXEDBEAMSAZIMUTH_VALUES"]
@@ -402,16 +403,13 @@ def library(monkeypatch: pytest.MonkeyPatch, download: Any) -> None:
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download))
     monkeypatch.setitem(sys.modules, "reachy_mini.motion.recorded_move",
                         SimpleNamespace(DEFAULT_EMOTIONS_DATASET="pollen-robotics/reachy-mini-emotions-library",
-                                        SOUND_EXTENSIONS=(".wav", ".ogg"), RecordedMove=FakeMove))  # fmt: skip
+                                        RecordedMove=FakeMove))  # fmt: skip
 
 
 async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_once_fetched_alone(
     sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    import soundfile
-
     (tmp_path / "laughing2.json").write_text(json.dumps({"amplitude": 12, "hz": 2.0}))
-    soundfile.write(tmp_path / "laughing2.ogg", np.full((800, 2), 0.25), 8000)
     (tmp_path / "enthusiastic2.json").write_text(json.dumps({"amplitude": 45, "hz": 0.5}))  # beyond the limits
     fetched, fetching = [], threading.Event()
 
@@ -427,12 +425,11 @@ async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_onc
     fetching.set()
     expressions = reachy.expressions
     await until(lambda: expressions[Expression.JOY] != EXPRESSIONS[Expression.JOY])
-    assert all(sorted(o["allow_patterns"]) == ["enthusiastic2.*", "laughing2.*", "resigned1.*", "thoughtful2.*"]
-               for o in fetched), "only their files"  # fmt: skip
+    moves = ["enthusiastic2.json", "laughing2.json", "resigned1.json", "thoughtful2.json"]
+    assert all(sorted(o["allow_patterns"]) == moves for o in fetched), "only their moves"
     joy = expressions[Expression.JOY]
     assert 11.5 < max(p.roll for p in joy.samples) < 12.5, "the recording, as large as it was"
     assert peak_speeds(joy.samples, 1 / CLIP_HZ).angle_deg_s > 140, "and as quick"
-    assert joy.sound is not None and joy.sound.rate == 8000 and len(joy.sound.pcm) == 1600, "its sound, mono"
     assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], "beyond the limits: the drawn one"
     assert expressions[Expression.SIGH] == EXPRESSIONS[Expression.SIGH], "missing: the drawn one"
 

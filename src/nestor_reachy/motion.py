@@ -1,5 +1,6 @@
-"""What keeps the robot's motion smooth over time: the slow layer's follower, the joints between targets that jump,
-and the voice's loudness. Each holds a state and is moved on by the time given to it (no clock of its own, no I/O)."""
+"""What keeps the robot's motion smooth over time: the slow layer's follower, the joints between targets that jump, and
+the loudness of what its speaker plays. Each holds a state and is moved on by the time given to it (no clock of its own,
+no I/O)."""
 
 import math
 from collections import deque
@@ -22,11 +23,13 @@ from nestor_reachy.pose import (
 ACCELERATE_S = 0.25  # the slow layer reaches its full speed in this time, and stops in as much
 JOIN_S = 0.3  # a jump is joined over this time
 # A target further than this from where its motion was heading is a jump (degrees for the head's turns, mm for its
-# height, radians for the antennas): at 30 frames a second, 19 of 20 of Pollen's recorded emotions stray less.
+# position, radians for the antennas; in the order of `axes`): at 30 frames a second, 19 of 20 of Pollen's recorded
+# emotions stray less.
 JUMP = (8.0, 8.0, 8.0, 6.0, 0.4, 0.4, 6.0, 6.0)
 SETTLE_S = 0.15  # near its goal, it closes 63 % of the gap in this time
 SUBSTEP_S = 1 / 120
-HEARD_AFTER_S = 0.1  # a sound written to the speaker is heard this much later (its buffer)
+HEARD_AFTER_S = 0.1  # what the speaker plays is heard this much later (its device's latency)
+SPEAKER_HOLDS_S = 0.5  # the SDK's speaker holds no more than this (`Speaker`'s buffer), dropping the oldest
 QUIET_DB, LOUD_DB = -46.0, -18.0  # the voice's loudness, from silence to full
 
 
@@ -88,41 +91,56 @@ class Joiner:
 
 
 @dataclass(slots=True)
-class _Heard:
+class _Piece:
+    """A piece written to the speaker, played from `start` to `end`."""
+
     start: float
     end: float
     loudness: float
 
 
 class Loudness:
-    """How loud the voice it plays is now, from 0 to 1, as it is heard from the speaker (written sounds are heard one
-    after another, `HEARD_AFTER_S` after they are written); it changes no faster than `LOUDNESS_RATE`."""
+    """How loud what the speaker plays is now, from 0 to 1, as it is heard; it changes no faster than `LOUDNESS_RATE`.
+
+    It models the SDK's speaker: what is written plays after what it holds, and it holds no more than
+    `SPEAKER_HOLDS_S`, dropping the oldest; what plays is heard `HEARD_AFTER_S` later."""
 
     def __init__(self) -> None:
-        self._heard: deque[_Heard] = deque()
+        self._held: deque[_Piece] = deque()  # what the speaker holds, in the order it plays it
         self._level = 0.0
         self._at: float | None = None
 
     def played(self, pcm: bytes, rate: int, now: float) -> None:
-        start = max(now + HEARD_AFTER_S, self._heard[-1].end if self._heard else 0.0)
-        self._heard.append(_Heard(start, start + len(pcm) / 2 / rate, loudness(pcm)))
+        self._drop(now - HEARD_AFTER_S)
+        start = max(now, self._held[-1].end) if self._held else now
+        piece = _Piece(start, start + len(pcm) / 2 / rate, loudness(pcm))
+        self._held.append(piece)
+        if (over := piece.end - now - SPEAKER_HOLDS_S) > 0:  # the oldest is dropped: the rest plays sooner
+            for held in self._held:  # what has not played yet moves `over` sooner, from now on
+                if held.end > now:
+                    held.start, held.end = max(min(held.start, now), held.start - over), max(now, held.end - over)
+            self._drop(now - HEARD_AFTER_S)
 
     def sounding(self, now: float) -> bool:
         """A sound (not silence) is heard from the speaker now."""
-        return self._now(now) > 0.0
+        return self._heard(now) > 0.0
 
     def at(self, now: float) -> float:
-        wanted = self._now(now)
+        wanted = self._heard(now)
         dt = 0.0 if self._at is None else max(0.0, now - self._at)
         self._at = now
         self._level += max(-LOUDNESS_RATE * dt, min(LOUDNESS_RATE * dt, wanted - self._level))
         return self._level
 
-    def _now(self, now: float) -> float:
-        """The loudness of what is heard now."""
-        while self._heard and self._heard[0].end <= now:
-            self._heard.popleft()
-        return self._heard[0].loudness if self._heard and self._heard[0].start <= now else 0.0
+    def _heard(self, now: float) -> float:
+        """The loudness of what is heard now: what played `HEARD_AFTER_S` ago."""
+        played = now - HEARD_AFTER_S
+        self._drop(played)
+        return self._held[0].loudness if self._held and self._held[0].start <= played else 0.0
+
+    def _drop(self, now: float) -> None:
+        while self._held and self._held[0].end <= now:
+            self._held.popleft()
 
 
 def loudness(pcm: bytes) -> float:

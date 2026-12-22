@@ -50,8 +50,8 @@ word is the household's. The Reachy Mini has no button of its own to wake it.
 
 In the conversations that go through it, the assistant has one tool to move the robot, `emote`:
 yes (a nod), no (shaking its head), joy, excited, thoughtful, sigh, whisper or ahem. Its description
-tells the model it is a small robot in the room. The robot already looks at whoever speaks, and its
-volume is the SDK's own `volume` tool. Each move is a target like any other: within the same limits,
+tells the model it is a small robot in the room. The robot already turns to the person who woke it,
+and its volume is the SDK's own `volume` tool. Each move is a target like any other: within the same limits,
 and stopped by the emergency stop. A move answers once it has been shown, or fails when
 it could not be shown to its end: motors off, link lost, or another move in its place.
 
@@ -61,10 +61,11 @@ still, and a target that jumps (one move replacing another, a late frame, the fi
 joined smoothly in 0.3 s, never sent as a jump. Joy, excited, thoughtful and sigh play Pollen's
 recorded emotions
 ([reachy-mini-emotions-library](https://huggingface.co/datasets/pollen-robotics/reachy-mini-emotions-library),
-only those four, from the cache the daemon fills, else downloaded once in the background) as recorded, at their own speed and size, with
-their sounds: a light laugh, excitement for good news, looking up for an idea, a resigned "OK". Only
-the body's turn in them is left out, as the body never turns. Until they are loaded, without the library,
-and for whisper and ahem, which no recording matches, the drawn moves play. A move's sound never plays over the voice.
+only those four, from the cache the daemon fills, else downloaded once in the background) as recorded, at
+their own speed and size: a light laugh, excitement for good news, looking up for an idea, a resigned "OK".
+They play without their sounds: the assistant's voice always comes first. Only the body's turn in them is
+left out, as the body never turns. Until they are loaded, without the library, and for whisper and ahem,
+which no recording matches, the drawn moves play.
 
 ## Attending to the person
 
@@ -76,8 +77,8 @@ speech-gated, until it sleeps, then listens all around again. Once the conversat
 to them, then onto their face when it has a camera (`--camera`), which looks for faces only while the
 head's motors are on. The faces are found on the robot
 (Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for this. The
-head turns up to 45° to either side (the body never turns). While its speaker plays (its voice, a
-sound of its own), it does not follow voices. Asleep, it reads nothing and looks ahead. Without
+head turns up to 45° to either side (the body never turns). While its speaker plays (its voice, the
+SDK's sounds), it does not follow voices. Asleep, it reads nothing and looks ahead. Without
 the array (the simulator, or the driver on another machine than the robot's USB), the head keeps its
 usual attitudes.
 

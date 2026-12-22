@@ -18,10 +18,10 @@ It drives the robot behind the Reachy Mini daemon (`--daemon`), under the safety
 simulator serves the same API (`reachy-mini-daemon --sim`). `nestor-reachy stop`, or SIGQUIT to the running driver,
 turns the motors off at once, until it starts again.
 
-Awake, its head turns toward who speaks, from the direction of arrival of the robot's microphone array. With
-`--camera`, the head's camera becomes the satellite's: Nestor can show it, take still pictures and call with video
-in the sessions a person opens, and the head settles on the speaker's face, found on the device. Without it, the
-driver never reads the camera.
+Once the conversation goes on, its head turns to the person who woke it, from the direction of arrival of the robot's
+microphone array. With `--camera`, the head's camera becomes the satellite's: Nestor can show it, take still pictures
+and call with video in the sessions a person opens, and the head settles on the speaker's face, found on the device.
+Without it, the driver never reads the camera.
 
 With `--managed`, a person can update it from Nestor: it installs the newer version from PyPI into the environment it
 runs from, then starts again with the same command (run it under a service manager all the same).

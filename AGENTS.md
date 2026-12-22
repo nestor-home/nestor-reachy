@@ -31,7 +31,7 @@ src/nestor_reachy/
 ├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5, antennas alone), the Reachy Mini adapter, the
 │                 head's senses (ArrayEars and its beams, HeadCamera, HeadEyes), Pollen's recordings, connect → Reachy, stop
 ├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite (with the head camera, its speaker
-│                 telling the animator what it plays, the animator's sounds as cues) + animator
+│                 telling the animator what it plays) + animator
 └── cli.py        nestor-reachy run (pairing, own wake word before pairing, enter-to-talk, camera, emergency stop,
                   audio devices) | stop
 tests/            pose, gaze and safety units, conformance with the robot mocked, live/ against a running daemon
@@ -58,7 +58,7 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
 6. **The senses stay on the device.** The gaze turns the head only (never the body), as an offset on the attitude,
    through `SafeRobot` like any target; faces are found on the device. The camera is read only with `--camera`:
    its images leave the device only in the media sessions the core opens, through the SDK.
-7. **Identify moves the antennas only**, for `IDENTIFY_S`, clamped like any target: it is the one
+7. **Identify moves the antennas only**, for `IDENTIFY.duration`, clamped like any target: it is the one
    gesture allowed while the watchdog holds the head at rest (a device waiting to be paired has no
    link yet).
 8. **No layer relies on `SafeRobot` to join or slow it.** Speed is not capped by us: the slow layer, the moves and

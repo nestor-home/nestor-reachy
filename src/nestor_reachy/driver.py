@@ -100,8 +100,7 @@ class ReachySatellite:
         plays a sound for (all by default)."""
         self._robot = robot
         self.animator = (
-            Animator(robot, sleep_after_s=sleep_after_s, ears=ears, eyes=eyes, expressions=expressions,
-                     cue=lambda pcm, rate: self.satellite.cue(pcm, rate))
+            Animator(robot, sleep_after_s=sleep_after_s, ears=ears, eyes=eyes, expressions=expressions)
             if robot is not None else None
         )  # fmt: skip
         self.satellite = Satellite(

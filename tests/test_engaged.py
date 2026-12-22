@@ -8,7 +8,7 @@ import pytest
 from nestor_satellite import Behavior, Expression, Meaning, Use
 
 from nestor_reachy import REST, Animator, SafeRobot
-from nestor_reachy.pose import EXPRESSIONS, GESTURES, Clip, Gesture, Pose, Sound, keyframes
+from nestor_reachy.pose import EXPRESSIONS, GESTURES, Gesture
 
 from .doubles import (
     Clock,
@@ -30,8 +30,7 @@ def test_woken_it_glances_then_gives_its_full_attention_as_the_conversation_goes
     None
 ):
     clock = Clock()
-    played: list[tuple[bytes, int]] = []
-    animator = linked(clock, cue=lambda pcm, rate: played.append((pcm, rate)))
+    animator = linked(clock)
     asleep = run_for(animator, clock, 2)[-1]
     animator.engaged(VOICE)
     glancing = run_for(animator, clock, 0.6)
@@ -47,7 +46,6 @@ def test_woken_it_glances_then_gives_its_full_attention_as_the_conversation_goes
     assert abs(run_for(animator, clock, 3)[-1].pitch - asleep.pitch) < 0.5, "asleep again"
     animator.engaged(VOICE)
     assert abs(run_for(animator, clock, 2)[-1].pitch - glance.pitch) < 0.5, "the next wake is a glance again"
-    assert played == [], "silent: a sound would cover a request said in the same breath"
 
 
 @pytest.mark.parametrize("use", [Use.CALL, Use.LIVE, Use.SNAPSHOT, Use.TOOL])
@@ -96,20 +94,6 @@ def test_while_its_voice_plays_the_head_sways_with_it_and_is_calm_in_silence() -
     animator.played(tone(0.5, 2.0), 16000)
     swaying = run_for(animator, clock, 2)
     assert reach(calm) < 0.2 and reach(swaying) > 1
-
-
-def test_a_move_with_its_own_sound_plays_it_but_never_over_the_voice() -> None:
-    clock = Clock()
-    played: list[tuple[bytes, int]] = []
-    chirp = Sound(tone(0.1, 0.01, 8000), 8000)
-    expressions = {**EXPRESSIONS, Expression.JOY: Clip(keyframes(Pose(roll=5)).samples, chirp)}
-    animator = linked(clock, expressions=expressions, cue=lambda pcm, rate: played.append((pcm, rate)))
-    animator.expression(Expression.JOY, 1.0)
-    assert played == [(chirp.pcm, chirp.rate)]
-    animator.behavior(Behavior.SPEAKING)
-    animator.expression(Expression.JOY, 1.0)
-    animator.expression(Expression.SIGH, 1.0)  # drawn: no sound
-    assert len(played) == 1
 
 
 @pytest.mark.parametrize("shown", [Gesture.NOD, Gesture.SHAKE, Expression.JOY])

@@ -19,7 +19,7 @@ target faster, and joins a jump (a move replacing another, a stalled frame) smoo
 import itertools
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 
 from nestor_satellite import Behavior, Expression
@@ -222,20 +222,11 @@ _SWAY_Z = 1.2
 
 
 @dataclass(frozen=True, slots=True)
-class Sound:
-    """A short sound of the robot's own: 16-bit mono PCM at `rate`."""
-
-    pcm: bytes
-    rate: int
-
-
-@dataclass(frozen=True, slots=True)
 class Clip:
     """A move: offsets from the pose it plays over, sampled `CLIP_HZ` times a second and joined in straight lines,
-    from zero back to zero; with its own sound, played as it starts."""
+    from zero back to zero."""
 
     samples: tuple[Pose, ...]
-    sound: Sound | None = field(default=None, compare=False)
 
     @property
     def duration(self) -> float:
@@ -269,7 +260,8 @@ def min_jerk(s: float) -> float:
     return s * s * s * (10 - 15 * s + 6 * s * s)
 
 
-IDENTIFY = keyframes(*(Pose(antennas=(-0.25 * side, 0.25 * side)) for side in (1, -1, 1, -1)))
+# Identifying itself: the antennas alone (safe while the head rests), wide and for about 2 s, seen across the room.
+IDENTIFY = keyframes(*(Pose(antennas=(-0.7 * side, 0.7 * side)) for side in (1, -1) * 5))
 
 # Every gesture moves the antennas too: with the head's motors off (a glance after a long sleep), they alone show it.
 GESTURES: dict[Gesture, Clip] = {
@@ -296,14 +288,14 @@ EXPRESSIONS: dict[Expression, Clip] = {
 }
 
 
-def recorded(samples: Sequence[Pose], sound: Sound | None = None) -> Clip | None:
+def recorded(samples: Sequence[Pose]) -> Clip | None:
     """A recorded move (absolute poses, `CLIP_HZ` a second) as a `Clip`, played as recorded: offsets from its first
     pose, then back to zero in minimum jerk. `None` when a pose of it goes beyond `LIMITS`: clamped, it would not be
     what was recorded."""
     if len(samples) < 2 or any(p != p.clamped() for p in samples):
         return None
     clip = [p - samples[0] for p in samples]
-    return Clip((*clip, *_ramp(clip[-1], ZERO)), sound)
+    return Clip((*clip, *_ramp(clip[-1], ZERO)))
 
 
 def _sample(poses: Sequence[Pose], position: float) -> Pose:

@@ -29,8 +29,8 @@ classifiers = [
 
 [project.optional-dependencies]
 # The Reachy Mini SDK. Version pinned: the driver relies on its API. With the head camera (`--camera`), the
-# satellite also reads pairing QR codes (the SDK's `qr` extra). soundfile reads the sounds of Pollen's emotions.
-reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]", "soundfile>=0.13.1", "huggingface-hub>=1.20.1,<2"]
+# satellite also reads pairing QR codes (the SDK's `qr` extra).
+reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]", "huggingface-hub>=1.20.1,<2"]
 # The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 

@@ -1,6 +1,7 @@
 """On-device safety: the motor policy (P1 to P5), the watchdog, and a lost robot."""
 
 import asyncio
+import contextlib
 import itertools
 
 from nestor_satellite import Behavior, Expression, Use
@@ -14,6 +15,7 @@ from nestor_reachy.pose import (
     IDENTIFY,
     RATE_HZ,
     SLEEP,
+    Gesture,
     base,
     travel_s,
 )
@@ -202,6 +204,46 @@ async def test_once_the_conversation_goes_on_the_head_rises_softly_from_where_it
     assert ("goto", REST, SOFT_S) in motors.events, "the head rises as in P2, then up"
 
 
+async def test_rising_from_a_glance_a_move_waits_for_the_head_and_a_stop_lays_the_whole_head_down() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    animator = await lain_down(clock, motors)
+    animator.engaged(frozenset({Use.VOICE}))
+
+    def frame() -> None:
+        clock.now += FRAME
+        animator.heartbeat()
+
+    await until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events, each=frame)
+    motors.waits["goto"] = asyncio.Event()  # the head rising takes its time
+    animator.engaged(frozenset({Use.VOICE, Use.TOOL}))  # the assistant's tool: the head is needed
+    nod = asyncio.create_task(animator.show(Gesture.NOD))
+    await until(lambda: motors.events[-1][0] == "goto", each=frame)
+    clock.now += 5  # longer than the nod
+    await asyncio.sleep(0.1)
+    assert not nod.done(), "not shown while the head rises"
+    closing = asyncio.create_task(animator.close())  # stopped while it rises
+    await asyncio.sleep(0)
+    motors.waits["goto"].set()
+    await closing
+    assert motors.events[-2:] == [("lie down", SOFT_S), ("torque", False)], "the whole head lies down, not dropped"
+    with contextlib.suppress(RuntimeError):
+        await nod
+
+
+async def test_lying_asleep_it_raises_its_head_to_speak_unprompted() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    animator = await lain_down(clock, motors)
+    lain = len(motors.events)
+    animator.behavior(Behavior.SPEAKING)  # an announcement, no wake before it
+
+    def frame() -> None:
+        clock.now += FRAME
+        animator.heartbeat()
+
+    await until(lambda: ("goto", REST, SOFT_S) in motors.events[lain:], each=frame)
+    await animator.close()
+
+
 async def test_without_a_second_turn_the_antennas_fold_and_lose_their_power_as_it_sleeps_again() -> None:
     clock, motors = Clock(), RecordingRobot()
     animator = await lain_down(clock, motors)
@@ -225,7 +267,11 @@ async def test_without_a_second_turn_the_antennas_fold_and_lose_their_power_as_i
     try:
         assert clock.now - asleep < 1, "at once, not five minutes later"
         assert motors.events[-2][-1] == ANTENNAS_ONLY, "the antennas fold"
+        for _ in range(90):  # then 3 s asleep
+            frame()
+            await asyncio.sleep(0.005)
         assert ("torque", True) not in motors.events[perked:], "the head never rose"
+        assert motors.events.count(("torque", True, ANTENNAS_ONLY)) == 1, "nor the antennas again"
     finally:
         await animator.close()
 
@@ -322,12 +368,14 @@ def test_asked_to_identify_while_waiting_to_pair_it_wiggles_its_antennas_head_at
     animator = Animator(SafeRobot(RecordingRobot()), clock=clock)
     animator.identify()
     poses = []
-    for _ in range(20):
-        clock.now += IDENTIFY.duration / 20 * 0.9
+    for _ in range(int(1.8 * RATE_HZ)):  # about 2 s, as the SDK asks for a few seconds
+        clock.now += FRAME
         poses.append(animator.target())
     assert animator.resting, "no link yet: the watchdog keeps the head at rest"
     assert all((p.roll, p.pitch, p.yaw, p.z) == (REST.roll, REST.pitch, REST.yaw, REST.z) for p in poses)
-    assert max(abs(p.antennas[1] - REST.antennas[1]) for p in poses) > 0.2
+    left = [p.antennas[1] for p in poses]
+    assert max(left) - min(left) > 1.0, "wide: seen from across the room"
+    assert max(left[-9:]) - min(left[-9:]) > 0.3, "still wiggling after 1.5 s"
     clock.now += IDENTIFY.duration
     assert animator.target() == REST, "then still again"
 
@@ -401,7 +449,14 @@ async def test_asked_to_identify_while_lying_down_it_wiggles_its_antennas_alone(
 
     await until(lambda: ("torque", False) in motors.events, each=frame)
     animator.identify()
+    lain = len(motors.events)
     await until(lambda: any(abs(p.antennas[1] - REST.antennas[1]) > 0.2 for p in motors.targets), each=frame)
-    await animator.close()
-    assert ("torque", True, ANTENNAS_ONLY) in motors.events and motors.events.count(("torque", True)) == 1
     assert all(p.pitch == SLEEP.pitch for p in motors.targets[-5:]), "the head left lying"
+    await until(lambda: motors.events[-1] == ("torque", False), each=frame)
+    for _ in range(90):  # then 3 s asleep
+        frame()
+        await asyncio.sleep(0.005)
+    await animator.close()
+    after = motors.events[lain:]
+    assert after[0] == ("torque", True, ANTENNAS_ONLY) and ("torque", True) not in after, "the head never powered"
+    assert after.count(("torque", True, ANTENNAS_ONLY)) == 1, "the antennas fold once, for good"

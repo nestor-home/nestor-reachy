@@ -16,22 +16,23 @@ The assistant moves it too, through its tools (`tools.py`): `show` a gesture or 
 once it has been shown, after the head has risen when it has to. Each is a target like any other, through `SafeRobot`.
 While the core waits for that result it may stay silent: a move it asked for counts as hearing from it, so the
 watchdog does not cut it (a move lasts seconds, and the tool's own timeout bounds the wait); a lost link still rests
-the robot at once, and the move fails, as it does when another move takes its place. A move with a sound of its own
-(Pollen's recordings) plays it, unless the voice is speaking.
+the robot at once, and the move fails, as it does when another move takes its place. Moves are silent: the
+assistant's voice always comes first.
 
-The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
-closed (P3), nothing more once halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
-motors off (P5). A glance then turns on the antennas alone: they rise at once, the head stays lying, and the 2 s or so
-of raising it are spent only when the conversation goes on (or anything else needs the head); without one, the
-antennas fold and lose their power again as soon as it sleeps, not `sleep_after_s` later.
+The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when closed
+(P3), nothing more once halted (P4). Which motors it needs (`robot.Power`) is decided in one place (`_wanted`), from
+what occupies it. Asleep or held at rest for `sleep_after_s`, it lies down and turns its motors off (P5). A glance then
+turns on the antennas alone: they rise at once, the head stays lying, and the 2 s or so of raising it are spent only
+when the conversation goes on (or anything else needs the head); without one, the antennas fold and lose their power
+again as soon as it sleeps, not `sleep_after_s` later. Lying, it rises to speak unprompted (an announcement), not to
+answer a glance.
 
 Awake to the conversation, with `ears` (the microphone array), it attends to the person who woke it (`gaze.py`): the
 head turns to them, then onto their face with `eyes`, never toward another voice; the array listens toward them
-(`Ears.focus`) until it sleeps. The senses are read only while awake and linked, `HEAR_HZ` and `LOOK_HZ` times a
-second; otherwise the head looks ahead and the array listens all around. While it speaks, its own voice comes from its
-own speaker: no voice is followed while a sound of its own is heard (what the speaker really plays, not silence),
-faces still are. The camera looks for faces only while the head's motors are on: lying, it sees the body, not people.
-"""
+(`Ears.focus`) until it sleeps. The senses are read only while awake and linked, `HEAR_HZ` and `LOOK_HZ` times a second;
+otherwise the head looks ahead and the array listens all around. No voice is followed while its speaker plays (what it
+really plays, not silence: its voice or the SDK's sounds), faces still are. The camera looks for faces only while the
+head's motors are on: lying, it sees the body, not people."""
 
 import asyncio
 import contextlib
@@ -57,13 +58,12 @@ from nestor_reachy.pose import (
     Clip,
     Gesture,
     Pose,
-    Sound,
     Stance,
     attitude,
     base,
     sway,
 )
-from nestor_reachy.robot import STALL_S, SafeRobot
+from nestor_reachy.robot import STALL_S, Power, SafeRobot
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,6 @@ LOOK_HZ = 4  # face detections per second, while awake
 FOCUS_DEAD_ZONE_DEG = 8.0  # the array listens toward the person again once they are this far from where it did
 
 type Shown = Gesture | Expression
-type Cue = Callable[[bytes, int], None]  # plays a short sound of its own (`Satellite.cue`)
 
 
 @dataclass(slots=True)
@@ -99,19 +98,18 @@ class Animator(Body):
         ears: Ears | None = None,
         eyes: Eyes | None = None,
         expressions: Mapping[Expression, Clip] = EXPRESSIONS,
-        cue: Cue | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._robot = robot
         self._ears, self._eyes = ears, eyes
         self._expressions = expressions
-        self._cue = cue
         self._gaze = Gaze()
         self._follower = Follower(REST)
         self._loudness = Loudness()
         self._watchdog_s = watchdog_s
         self._sleep_after_s = sleep_after_s
         self._dormant_since: float | None = None
+        self._unprompted = False  # it speaks while asleep: not an answer to a wake
         self._clock = clock
         self._behavior = Behavior.IDLE
         self._uses: frozenset[Use] = frozenset()
@@ -130,6 +128,8 @@ class Animator(Body):
     # Intents, from the network loop: they only update the state.
 
     def behavior(self, behavior: Behavior) -> None:
+        if behavior is not self._behavior:
+            self._unprompted = behavior is Behavior.SPEAKING and self.stance is ASLEEP
         self._behavior = behavior
 
     def expression(self, expression: Expression, intensity: float) -> None:
@@ -186,7 +186,7 @@ class Animator(Body):
         move = self._begin(shown, held=True)
         self._showing += 1
         try:
-            while not (self._robot.holding or self._robot.perked) or self._clock() < move.end:
+            while self._robot.power not in (Power.UP, Power.ANTENNAS) or self._clock() < move.end:
                 if self.lost or self._closed or self._robot.halted:
                     raise RuntimeError("the robot's motors are off: it cannot move now")
                 if not self._linked:
@@ -218,20 +218,14 @@ class Animator(Body):
         if self._identify_at is not None:
             current = current + IDENTIFY.at(now - self._identify_at)
         current = current.clamped()
-        lying = self._robot.perked  # the head's motors off: it lies where it lay down
-        self._head = (SLEEP.yaw, SLEEP.pitch) if lying else (current.yaw, current.pitch)
+        up = self._robot.power is Power.UP  # otherwise the head lies where it lay down
+        self._head = (current.yaw, current.pitch) if up else (SLEEP.yaw, SLEEP.pitch)
         return current
 
     def _begin(self, shown: Shown, *, held: bool) -> _Move:
         clip = GESTURES[shown] if isinstance(shown, Gesture) else self._expressions[shown]
-        move = self._moves[type(shown)] = _Move(clip, self._clock(), held)
-        if self._behavior is not Behavior.SPEAKING:  # never over its voice
-            self._play(clip.sound)
+        self._moves[type(shown)] = move = _Move(clip, self._clock(), held)
         return move
-
-    def _play(self, sound: Sound | None) -> None:
-        if sound is not None and self._cue is not None:
-            self._cue(sound.pcm, sound.rate)
 
     def _gesturing(self, now: float) -> bool:
         """A gesture is still being shown (or waits for the head to rise)."""
@@ -241,8 +235,7 @@ class Animator(Body):
         return self._identify_at is not None and now - self._identify_at < IDENTIFY.duration
 
     def dormant(self) -> bool:
-        """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5). With the
-        antennas alone powered (a glance after a long sleep), at once: it simply goes back to sleep."""
+        """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
         now = self._clock()
         idle = self.resting or (not self._uses and self._behavior is Behavior.IDLE)
         if not idle or self._identifying(now) or self._gesturing(now) or self._showing:
@@ -250,19 +243,20 @@ class Animator(Body):
             return False
         if self._dormant_since is None:
             self._dormant_since = now
-        return self._robot.perked or now - self._dormant_since >= self._sleep_after_s
+        return now - self._dormant_since >= self._sleep_after_s
 
-    def _antennas_do(self) -> bool:
-        """The antennas alone can show what it is asked: a glance, or identifying itself."""
-        return self.stance is GLANCE or self._identifying(self._clock())
-
-    def _needs_head(self) -> bool:
-        """The head must be up: a conversation, or asleep, a move the assistant asked or the voice speaking to it
-        (unless a glance already raised the antennas: the answer to a quick request ends as it began). In a glance the
-        antennas show the assistant's moves."""
+    def _wanted(self, power: Power) -> Power:
+        """The motors it needs, from those it has. The head up for a conversation (or anything but the voice alone),
+        or asleep, for a move the assistant asked or for speaking unprompted. The antennas alone, lying, for a glance
+        or to identify itself: up, the head stays up. The head up, it lies down once dormant (P5); the antennas alone,
+        they fold at once."""
         stance = self.stance
-        asleep = stance is ASLEEP and (bool(self._showing) or self._behavior is not Behavior.IDLE)
-        return stance is FULL or (asleep and not self._robot.perked)
+        unprompted = self._unprompted and self._behavior is Behavior.SPEAKING
+        if stance is FULL or (stance is ASLEEP and (self._showing or unprompted)):
+            return Power.UP
+        if power in (Power.UP, Power.ON):
+            return Power.OFF if self.dormant() else Power.UP
+        return Power.ANTENNAS if stance is GLANCE or self._identifying(self._clock()) else Power.OFF
 
     async def start(self) -> None:
         self._loops.append(asyncio.create_task(self._animate(), name="reachy animation"))
@@ -289,13 +283,14 @@ class Animator(Body):
         try:
             robot = self._robot
             while not robot.halted:  # P4: nothing moves again
-                needs_head = self._needs_head()
-                if self.dormant():
-                    await robot.rest()
-                elif robot.holding or (robot.perked and not needs_head):
+                power = robot.power
+                wanted = self._wanted(power)
+                if wanted is power:
                     await robot.set_target(self.target())
-                elif not robot.perked and self._antennas_do() and not needs_head:
-                    await robot.perk()  # P5: a glance after a long sleep, or identifying itself: the antennas alone
+                elif wanted is Power.OFF:
+                    await robot.rest()
+                elif wanted is Power.ANTENNAS:
+                    await robot.perk()  # P5: a glance after a long sleep, or identifying itself
                 else:  # P2, P5: the head rises first, the gestures wait for it
                     began = self._clock()
                     await robot.start()
@@ -310,7 +305,7 @@ class Animator(Body):
                 await self._robot.rest()  # whatever is left of it lies down, its motors off
 
     async def _hear(self, ears: Ears) -> None:
-        """Awake, where the person's voice comes from (not while a sound of its own is heard), and the array listening
+        """Awake, where the person's voice comes from (not while its speaker is heard), and the array listening
         toward them; asleep, all around."""
         while not self.lost:
             await asyncio.sleep(1 / HEAR_HZ)
@@ -329,12 +324,15 @@ class Animator(Body):
                 if self._focused is None or abs(toward - self._focused) > FOCUS_DEAD_ZONE_DEG:
                     self._focused = toward
                     await ears.focus(toward)
+        if self._focused is not None:  # the body lost: the array listens all around again
+            self._focused = None
+            await ears.unfocus()
 
     async def _look(self, eyes: Eyes) -> None:
         """Awake, the faces in sight, once the person who woke it is placed and the head's motors are on."""
         while not self.lost:
             await asyncio.sleep(1 / LOOK_HZ)
-            if self.awake and self._gaze.person is not None and not self._robot.perked:
+            if self.awake and self._gaze.person is not None and self._robot.power is Power.UP:
                 faces = await eyes.faces()
                 if self.awake:
                     self._gaze.saw(faces, self._head)

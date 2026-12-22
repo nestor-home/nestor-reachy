@@ -1,14 +1,14 @@
 """Who the robot attends to while awake: the person who woke it, found by their voice, then by their face.
 
 The microphone array and the camera sit in the head, so both say where something is from where the head looks now;
-`Gaze` keeps directions from the body (the head's yaw and pitch added). The person is the voice heard as it wakes:
-the first direction on which `SETTLE` readings agree within `SPREAD_DEG` over `SETTLE_S`, within `FIND_S` of the
-wake (the word was just said, the request follows). From then on only that person is followed: a voice within
-`FOLLOW_DEG` of them moves them (they walk), any other voice is not theirs (a television, someone else in the room)
-and turns nothing. Faces refine the person: the one closest to them, within `FACE_WINDOW_DEG`, gives their direction,
-voice or not. Unknown, nobody is followed and the head looks ahead. The gaze turns toward the person unless they are
-within a dead zone of where it looks (`VOICE_DEAD_ZONE_DEG` for a voice, `FACE_DEAD_ZONE_DEG` for a face), within
-`limits`; its height only once a face gives it. The animator smooths it like the rest of its attitude.
+`Gaze` keeps directions from the body (the head's yaw and pitch added). The person is the voice heard as it wakes: the
+first direction on which `SETTLE` readings agree within `SPREAD_DEG` over `SETTLE_S`, within `FIND_S` of the wake (the
+word was just said, the request follows). From then on only that person is followed: a voice within `FOLLOW_DEG` of them
+moves them (they walk), any other voice is not theirs (a television, someone else in the room) and turns nothing. Faces
+refine the person: the one closest to them, within `FACE_WINDOW_DEG`, gives their direction, voice or not. Unknown,
+nobody is followed and the head looks ahead. The gaze turns toward the person unless they are within a dead zone of
+where it looks (`VOICE_DEAD_ZONE_DEG` for a voice, `FACE_DEAD_ZONE_DEG` for a face), within `GAZE_YAW_DEG` and
+`GAZE_PITCH_DEG`; its height only once a face gives it. The animator smooths it like the rest of its attitude.
 
 `Ears` and `Eyes` are the ports to the senses; `Gaze` is pure (no I/O, the clock passed in).
 """

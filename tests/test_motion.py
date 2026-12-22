@@ -2,7 +2,7 @@ import itertools
 import math
 
 from nestor_reachy import Pose
-from nestor_reachy.motion import HEARD_AFTER_S, JOIN_S, Follower, Joiner, Loudness
+from nestor_reachy.motion import HEARD_AFTER_S, JOIN_S, SPEAKER_HOLDS_S, Follower, Joiner, Loudness
 from nestor_reachy.pose import CEILING, FOLLOW_PACE, LOUDNESS_RATE
 
 from .doubles import peak_speeds, tone, within
@@ -47,13 +47,25 @@ def test_a_target_that_jumps_is_joined_smoothly_and_never_sent_as_a_jump() -> No
 def test_the_voices_loudness_is_followed_as_heard_never_faster_than_its_rate() -> None:
     loudness = Loudness()
     assert loudness.at(0.0) == 0.0
-    loudness.played(tone(0.5, 0.6), 16000, 0.0)
-    loudness.played(tone(0.5, 0.6), 16000, 0.0)  # written at once, heard one after the other
+    loudness.played(tone(0.5, 0.25), 16000, 0.0)
+    loudness.played(tone(0.5, 0.25), 16000, 0.0)  # written at once, heard one after the other
     assert loudness.at(HEARD_AFTER_S - 0.01) == 0.0, "not heard yet"
-    levels = [loudness.at(HEARD_AFTER_S + i * DT) for i in range(1, 40)]
+    levels = [loudness.at(HEARD_AFTER_S + i * DT) for i in range(1, 30)]
     assert all(abs(b - a) <= LOUDNESS_RATE * DT + 1e-9 for a, b in itertools.pairwise(levels))
-    assert levels[20] == 1.0, "a loud voice, still heard 0.7 s on"
-    assert loudness.at(HEARD_AFTER_S + 1.2 + 1.0) == 0.0, "silent once it has been heard"
+    assert levels[11] == 1.0, "a loud voice, still heard 0.4 s on"
+    assert loudness.at(HEARD_AFTER_S + 0.5 + 1.0) == 0.0, "silent once it has been heard"
+
+
+def test_what_the_speaker_cannot_hold_is_never_heard_late() -> None:
+    loudness = Loudness()
+    for _ in range(50):  # a second of silence in a burst (a network stall), then the voice as it comes
+        loudness.played(tone(0.0, 0.02), 16000, 0.0)
+    loudness.played(tone(0.5, 0.2), 16000, 0.0)
+    assert loudness.sounding(SPEAKER_HOLDS_S + HEARD_AFTER_S - 0.1), "the voice after the half second it holds"
+    assert not loudness.sounding(SPEAKER_HOLDS_S + HEARD_AFTER_S + 0.05), "not a second later"
+    loudness.played(tone(0.5, 3.0), 16000, 1.0)  # more at once than it holds: the start is dropped
+    assert loudness.sounding(1.0 + HEARD_AFTER_S + 0.05)
+    assert not loudness.sounding(1.0 + SPEAKER_HOLDS_S + HEARD_AFTER_S + 0.05), "it ends when the speaker does"
 
 
 def test_silence_and_a_whisper_barely_move_it() -> None:
