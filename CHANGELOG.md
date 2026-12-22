@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/nestor-home/nestor-reachy/compare/v0.10.0...v0.11.0) (2026-12-22)
+
+
+### Features
+
+* a glance when woken, full attention on a second turn, listening toward the person ([#110](https://github.com/nestor-home/nestor-reachy/issues/110)) ([ccb15e0](https://github.com/nestor-home/nestor-reachy/commit/ccb15e0f55a063f89dd24a169b8029bd1c809b01))
+
 ## [0.10.0](https://github.com/nestor-home/nestor-reachy/compare/v0.9.0...v0.10.0) (2026-12-21)
 
 
