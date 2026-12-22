@@ -9,7 +9,7 @@ from nestor_satellite import TOOLS, Risk
 from nestor_reachy import ReachySatellite, SafeRobot
 from nestor_reachy.tools import body_tools
 
-from .doubles import Clock, RecordingRobot, frames, on_the_clock, until
+from .doubles import Clock, Frames, RecordingRobot, on_the_clock
 
 
 def test_with_a_body_it_offers_its_moves_to_the_assistant_and_says_what_it_is(tmp_path: Path) -> None:
@@ -32,16 +32,18 @@ async def test_emote_moves_the_head_and_answers_once_it_is_done(emotion: str, ax
     motors, animator = on_the_clock(clock)
     tool = body_tools(animator).get("emote")
     assert tool is not None
-    await animator.start()
-    try:
-        await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        sent = len(motors.targets)
-        answering = asyncio.ensure_future(tool.handler({"emotion": emotion}))
-        await until(answering.done, each=frames(clock))
-        answer = answering.result()
-        moved = motors.targets[sent:]
-    finally:
-        await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await animator.start()
+        try:
+            await frames.until(lambda: bool(motors.targets))
+            sent = len(motors.targets)
+            answering = asyncio.ensure_future(tool.handler({"emotion": emotion}))
+            frames.heard = None
+            await frames.until(answering.done)
+            answer = answering.result()
+            moved = motors.targets[sent:]
+        finally:
+            await animator.close()
     assert answer.startswith("The robot ")
     along = [getattr(p, axis) for p in moved]
     assert max(along) - min(along) > 5, f"the head moved in {axis}"

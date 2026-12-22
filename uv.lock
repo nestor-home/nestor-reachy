@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 2
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and extra != 'extra-13-nestor-reachy-reachy' and extra == 'group-13-nestor-reachy-dev'",
@@ -12,6 +12,8 @@ conflicts = [[
     { package = "nestor-reachy", extra = "reachy" },
     { package = "nestor-reachy", group = "dev" },
 ]]
+
+[manifest]
 
 [[manifest.dependency-metadata]]
 name = "pycairo"
@@ -1866,7 +1868,7 @@ wheels = [
 
 [[package]]
 name = "nestor-home"
-version = "0.24.0"
+version = "0.25.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioimaplib" },
@@ -1886,9 +1888,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6f/77/b60592304832de3c4ad30f72b5d5ed5435e12b4fbc717093f8bf08dc7f62/nestor_home-0.24.0.tar.gz", hash = "sha256:497ee4c31d032bc494d2ab8621138811f897f871e7976e733d92096f15133637", size = 2595532, upload-time = "2026-12-21T16:00:23.271Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fb/b7/b479cd768085efd666c3fd2ee69f4271538f620f791760b3ee57a8cc16f6/nestor_home-0.25.0.tar.gz", hash = "sha256:0dc0ba39744c3e9011e3db41c79dd02e5961e376ef6b10c336dc3525d1ec0239", size = 2596625, upload-time = "2026-12-22T11:28:50.578Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a8/65/ee6737b02a9f09317300b368420035f3e869db27bbb449b8b611695f144d/nestor_home-0.24.0-py3-none-any.whl", hash = "sha256:06447ca2c186dbdd038f04d1b3e0e9531a674321fabc08c0225d881cb407dcad", size = 2988252, upload-time = "2026-12-21T16:00:21.822Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/7a/4e760dc6526a03d21095bd3732f91630e95fb02229ae0adb8227c0e60581/nestor_home-0.25.0-py3-none-any.whl", hash = "sha256:1a83d34c6326b100a5cdc26086304e1ca048dd1fccd974ee721f2051108bddd4", size = 2989655, upload-time = "2026-12-22T11:28:49.141Z" },
 ]
 
 [package.optional-dependencies]
@@ -1911,6 +1913,7 @@ audio = [
     { name = "nestor-satellite", extra = ["sounddevice"] },
 ]
 reachy = [
+    { name = "huggingface-hub" },
     { name = "nestor-satellite", extra = ["qr"], marker = "extra == 'extra-13-nestor-reachy-reachy'" },
     { name = "reachy-mini" },
 ]
@@ -1936,9 +1939,10 @@ live = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "huggingface-hub", marker = "extra == 'reachy'", specifier = ">=1.20.1,<2" },
     { name = "nestor-satellite", extras = ["qr"], marker = "extra == 'reachy'" },
     { name = "nestor-satellite", extras = ["sounddevice"], marker = "extra == 'audio'" },
-    { name = "nestor-satellite", extras = ["voice", "wake"], specifier = ">=0.13.1,<0.14" },
+    { name = "nestor-satellite", extras = ["voice", "wake"], specifier = ">=0.14.0,<0.15" },
     { name = "reachy-mini", marker = "extra == 'reachy'", specifier = "==1.16.0" },
 ]
 provides-extras = ["reachy", "audio"]
@@ -1946,7 +1950,7 @@ provides-extras = ["reachy", "audio"]
 [package.metadata.requires-dev]
 dev = [
     { name = "lefthook", specifier = "==2.3.3" },
-    { name = "nestor-home", extras = ["voice"], specifier = "==0.24.0" },
+    { name = "nestor-home", extras = ["voice"], specifier = "==0.25.0" },
     { name = "nestor-satellite", extras = ["qr"] },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.5.0" },
@@ -1963,7 +1967,7 @@ live = [
 
 [[package]]
 name = "nestor-satellite"
-version = "0.13.1"
+version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fluent-runtime" },
@@ -1971,11 +1975,11 @@ dependencies = [
     { name = "jsonschema" },
     { name = "packaging" },
     { name = "websockets", version = "15.0.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-13-nestor-reachy-reachy'" },
-    { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'extra-13-nestor-reachy-reachy' or extra == 'group-13-nestor-reachy-dev'" },
+    { name = "websockets", version = "17.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-13-nestor-reachy-dev' or extra != 'extra-13-nestor-reachy-reachy'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/18/f9/ce1556b5e48575feaa301795889a60caf1ac875257065b17f14deb393d0c/nestor_satellite-0.13.1.tar.gz", hash = "sha256:d12c338ba6c8e199c7f1968d1ff70fb9da7a0289aaa285060ad7e0af4028deed", size = 1743654, upload-time = "2026-12-21T01:03:48.528Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/f6/3c11aa7c0f8d61c965f91e25db25cbbee7b58dee83fc037ab3ae8d6374c9/nestor_satellite-0.14.0.tar.gz", hash = "sha256:9dffc492ed8af9323df0d16de138c9be10d2e40bf7fcc31c92c1932f70aaa858", size = 1745100, upload-time = "2026-12-22T11:49:51.93Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/8b/e3df93dc0d7cfcadddeec22adc2df261b2263305ee021fbcb1a4d07a265e/nestor_satellite-0.13.1-py3-none-any.whl", hash = "sha256:505fa1b21f263af7395241782e863d44bdbae8b7f1c696d6105d0f687d91c93f", size = 1771201, upload-time = "2026-12-21T01:03:47.28Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/09/6879286bc5d8b602f25b43fad482fe1a362e8be6d077ee6684b4b35c691d/nestor_satellite-0.14.0-py3-none-any.whl", hash = "sha256:96ae6a436b788cce7ebbc7f62dca26cdd9b793e5e9da6ba5aaf509d4ca88c803", size = 1773183, upload-time = "2026-12-22T11:49:50.054Z" },
 ]
 
 [package.optional-dependencies]

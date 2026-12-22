@@ -1,9 +1,9 @@
 """What the assistant can do with the robot's body (`device.tools`): offered to the model in the conversations that go
-through this robot, one tool, `emote`, a move the people in the room see. The robot already looks at whoever speaks
-(`gaze.py`) and its volume is the SDK's own tool: neither is offered here. Every move is a target of the animator,
-through `SafeRobot` like any other (limits, speeds, emergency stop): the tool asks for a gesture, never drives a motor.
-A call returns once the move has been shown, or fails when it could not be shown to its end (motors off, link lost,
-another move in its place).
+through this robot, one tool, `emote`, a move the people in the room see. The robot already turns to the person who woke
+it once the conversation goes on (`gaze.py`) and its volume is the SDK's own tool: neither is offered here. Every move
+is a target of the animator, through `SafeRobot` like any other (limits, reach, emergency stop): the tool asks for a
+gesture, never drives a motor. A call returns once the move has been shown, or fails when it could not be shown to its
+end (motors off, link lost, another move in its place).
 """
 
 from typing import Any

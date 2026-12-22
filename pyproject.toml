@@ -13,7 +13,7 @@ authors = [{ name = "Mathis Lambert" }]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
-    "nestor-satellite[voice,wake]>=0.13.1,<0.14",
+    "nestor-satellite[voice,wake]>=0.14.0,<0.15",
 ]
 keywords = ["nestor", "satellite", "reachy mini", "robotics"]
 classifiers = [
@@ -30,7 +30,7 @@ classifiers = [
 [project.optional-dependencies]
 # The Reachy Mini SDK. Version pinned: the driver relies on its API. With the head camera (`--camera`), the
 # satellite also reads pairing QR codes (the SDK's `qr` extra).
-reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]"]
+reachy = ["reachy-mini==1.16.0", "nestor-satellite[qr]", "huggingface-hub>=1.20.1,<2"]
 # The microphone and speaker of the machine it runs on.
 audio = ["nestor-satellite[sounddevice]"]
 
@@ -50,7 +50,7 @@ dev = [
     "ruff==0.17.8",
     "ty==1.5.0",
     # The server's black-box conformance suite. Tests only: the driver never imports it.
-    "nestor-home[voice]==0.24.0",
+    "nestor-home[voice]==0.25.0",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.3",
     # The `reachy` extra's QR reader: the tests give the satellite a camera without the Reachy SDK.
@@ -110,5 +110,6 @@ python-version = "3.12"
 possibly-unresolved-reference = "error"
 
 [tool.ty.analysis]
-# The Reachy Mini SDK is an optional extra that cannot share the dev environment (see [tool.uv]).
-allowed-unresolved-imports = ["reachy_mini", "reachy_mini.**"]
+# The Reachy Mini SDK (and huggingface-hub beside it) is an optional extra that cannot share the dev environment
+# (see [tool.uv]).
+allowed-unresolved-imports = ["reachy_mini", "reachy_mini.**", "huggingface_hub"]
