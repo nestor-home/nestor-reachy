@@ -12,15 +12,14 @@ from nestor_reachy.pose import EXPRESSIONS, GESTURES, Gesture
 
 from .doubles import (
     Clock,
+    Frames,
     RecordingRobot,
-    frames,
     linked,
     on_the_clock,
     reach,
     run_for,
     spread,
     tone,
-    until,
 )
 
 VOICE = frozenset({Use.VOICE})
@@ -100,16 +99,18 @@ def test_while_its_voice_plays_the_head_sways_with_it_and_is_calm_in_silence() -
 async def test_a_move_the_assistant_asks_for_returns_once_shown_on_the_robot(shown: Gesture | Expression) -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
-    await animator.start()
-    try:
-        await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        sent = len(motors.targets)
-        showing = asyncio.create_task(animator.show(shown))
-        await until(showing.done, each=frames(clock))  # the core waits for the result, silent
-        showing.result()
-        moved = motors.targets[sent:]
-    finally:
-        await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await animator.start()
+        try:
+            await frames.until(lambda: bool(motors.targets))
+            sent = len(motors.targets)
+            showing = asyncio.create_task(animator.show(shown))
+            frames.heard = None  # the core waits for the result, silent
+            await frames.until(showing.done)
+            showing.result()
+            moved = motors.targets[sent:]
+        finally:
+            await animator.close()
     assert reach(moved) > 3.5, "the head moved while it was shown"
 
 
@@ -117,20 +118,21 @@ async def test_asked_while_the_head_rises_a_move_returns_once_shown_after_it() -
     clock = Clock()
     motors, animator = on_the_clock(clock)
     motors.waits["goto"] = asyncio.Event()
-    await animator.start()
-    await until(lambda: ("torque", True) in motors.events and motors.events[-1][0] == "goto")
-    nodding = asyncio.create_task(animator.show(Gesture.NOD))
-    await asyncio.sleep(0)
-    clock.now += GESTURES[Gesture.NOD].duration + 1  # the rise takes longer than the nod
-    await asyncio.sleep(0.1)
-    early = nodding.done()
-    motors.waits["goto"].set()
-    try:
-        assert not early, "not shown yet: the head is still rising"
-        await until(nodding.done, each=frames(clock))
-        nodding.result()
-    finally:
-        await animator.close()
+    with Frames(clock) as frames:
+        await animator.start()
+        await frames.until(lambda: ("torque", True) in motors.events and motors.events[-1][0] == "goto")
+        nodding = asyncio.create_task(animator.show(Gesture.NOD))
+        await asyncio.sleep(0)
+        clock.now += GESTURES[Gesture.NOD].duration + 1  # the rise takes longer than the nod
+        await asyncio.sleep(0.1)
+        early = nodding.done()
+        motors.waits["goto"].set()
+        try:
+            assert not early, "not shown yet: the head is still rising"
+            await frames.until(nodding.done)
+            nodding.result()
+        finally:
+            await animator.close()
     assert reach(motors.targets) > 4, "the nod, once up"
 
 
@@ -141,10 +143,12 @@ async def test_a_move_lasts_while_the_core_waits_in_silence_but_a_lost_link_rest
     animator.connected(True)
     await animator.start()
     try:
-        await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        sent = len(motors.targets)
-        nodding = asyncio.create_task(animator.show(Gesture.NOD))  # longer than the watchdog's patience
-        await until(nodding.done, each=frames(clock))
+        with Frames(clock, heard=animator) as frames:
+            await frames.until(lambda: bool(motors.targets))
+            sent = len(motors.targets)
+            nodding = asyncio.create_task(animator.show(Gesture.NOD))  # longer than the watchdog's patience
+            frames.heard = None
+            await frames.until(nodding.done)
         nodding.result()
         assert reach(motors.targets[sent:]) > 4, "it nodded to the end"
 
@@ -171,33 +175,35 @@ async def test_a_move_cut_short_by_another_says_so(
 ) -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
-    await animator.start()
-    try:
-        await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        showing, shown_at = asyncio.create_task(animator.show(shown)), clock.now
-        await until(lambda: clock.now > shown_at + 0.2, each=frames(clock, heard=animator))  # halfway through
-        replace(animator)
-        with pytest.raises(RuntimeError, match="another move"):
-            await asyncio.wait_for(showing, 1)
-    finally:
-        await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await animator.start()
+        try:
+            await frames.until(lambda: bool(motors.targets))
+            showing, shown_at = asyncio.create_task(animator.show(shown)), clock.now
+            await frames.until(lambda: clock.now > shown_at + 0.2)  # halfway through
+            replace(animator)
+            with pytest.raises(RuntimeError, match="another move"):
+                await asyncio.wait_for(showing, 1)
+        finally:
+            await animator.close()
 
 
 async def test_the_cores_own_expression_is_not_held_back_while_the_head_rises() -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
     motors.waits["goto"] = asyncio.Event()
-    await animator.start()
-    await until(lambda: ("torque", True) in motors.events and motors.events[-1][0] == "goto")
-    animator.expression(Expression.JOY, 1.0)  # timed with what it says
-    clock.now += EXPRESSIONS[Expression.JOY].duration
-    animator.heartbeat()
-    motors.waits["goto"].set()
-    try:
-        await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        assert abs(motors.targets[-1].roll) < 0.5, "over with the words it went with"
-    finally:
-        await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await animator.start()
+        await frames.until(lambda: ("torque", True) in motors.events and motors.events[-1][0] == "goto")
+        animator.expression(Expression.JOY, 1.0)  # timed with what it says
+        clock.now += EXPRESSIONS[Expression.JOY].duration
+        animator.heartbeat()
+        motors.waits["goto"].set()
+        try:
+            await frames.until(lambda: bool(motors.targets))
+            assert abs(motors.targets[-1].roll) < 0.5, "over with the words it went with"
+        finally:
+            await animator.close()
 
 
 async def test_a_robot_that_cannot_move_or_is_stopped_midway_says_so() -> None:
@@ -216,10 +222,11 @@ async def test_a_robot_that_cannot_move_or_is_stopped_midway_says_so() -> None:
 async def test_a_move_under_way_when_the_driver_stops_fails_at_once() -> None:
     clock = Clock()
     motors, animator = on_the_clock(clock)
-    await animator.start()
-    await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-    shaking = asyncio.create_task(animator.show(Gesture.SHAKE))
-    await asyncio.sleep(0.05)
-    await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await animator.start()
+        await frames.until(lambda: bool(motors.targets))
+        shaking = asyncio.create_task(animator.show(Gesture.SHAKE))
+        await asyncio.sleep(0.05)
+        await animator.close()
     with pytest.raises(RuntimeError, match="motors are off"):
         await asyncio.wait_for(shaking, 1)

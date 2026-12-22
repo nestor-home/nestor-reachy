@@ -3,13 +3,14 @@
 import asyncio
 import math
 import struct
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Any
+from unittest.mock import patch
 
 from nestor_satellite import Behavior, SilenceSource
 
+import nestor_reachy.animator as animator_module
 from nestor_reachy import REST, Animator, Pose, Robot, SafeRobot
 from nestor_reachy.pose import RATE_HZ, SLEEP, Speeds, axes
 
@@ -119,19 +120,63 @@ def on_the_clock(clock: Clock) -> tuple[RecordingRobot, Animator]:
     return motors, animator
 
 
-def frames(clock: Clock, *, heard: Animator | None = None) -> Callable[[], None]:
-    """Each call moves `clock` on as much as real time went by, the animator's frames coming as on the robot; with
-    `heard`, a core that keeps speaking to it meanwhile."""
-    last = time.monotonic()
+class Frames:
+    """The animation loop in step with the test: each of its frames waits for the test to grant it and moves `clock` a
+    frame on, so no frame goes by unseen however late the loop or the test runs. With `heard`, a core that keeps
+    speaking to the animator meanwhile. Out of the block, the loop runs on its own again."""
 
-    def frame() -> None:
-        nonlocal last
-        now = time.monotonic()
-        clock.now, last = clock.now + now - last, now
-        if heard is not None:
-            heard.heartbeat()
+    def __init__(self, clock: Clock, *, heard: Animator | None = None) -> None:
+        self.clock, self.heard, self.turns = clock, heard, 0
+        self._permit = asyncio.Semaphore(0)
+        self._granted = self._free = False
 
-    return frame
+    def __enter__(self) -> "Frames":
+        frames = self
+
+        class Stepped:  # the animator's `asyncio`, the sleep between two frames of its loop granted by the test
+            def __getattr__(self, name: str) -> Any:
+                return getattr(asyncio, name)
+
+            async def sleep(self, delay: float) -> None:
+                task = asyncio.current_task()
+                if frames._free or task is None or task.get_name() != "reachy animation":
+                    await asyncio.sleep(delay)
+                    return
+                frames.turns += 1
+                await frames._permit.acquire()
+                frames._granted = False
+                if not frames._free:
+                    frames.clock.now += 1 / RATE_HZ
+                    if frames.heard is not None:
+                        frames.heard.heartbeat()
+
+        self._patch = patch.object(animator_module, "asyncio", Stepped())
+        self._patch.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._patch.stop()
+        self._free = True
+        self._permit.release()
+
+    async def until(self, condition: Callable[[], bool]) -> None:
+        """Frame after frame until `condition`; fail after 5 s."""
+        async with asyncio.timeout(5):
+            while not condition():
+                turns = self.turns
+                self._grant()
+                while self.turns == turns and not condition():
+                    await asyncio.sleep(0)
+
+    async def run(self, count: int) -> None:
+        """`count` frames."""
+        end = self.turns + count
+        await self.until(lambda: self.turns >= end)
+
+    def _grant(self) -> None:
+        if not self._granted:
+            self._granted = True
+            self._permit.release()
 
 
 def reach(poses: list[Pose]) -> float:

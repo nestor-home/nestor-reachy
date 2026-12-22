@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import itertools
 
+import pytest
 from nestor_satellite import Behavior, Expression, Use
 
 from nestor_reachy import CEILING, LIMITS, REST, Animator, Pose, SafeRobot
@@ -21,7 +22,7 @@ from nestor_reachy.pose import (
 )
 from nestor_reachy.robot import SOFT_S
 
-from .doubles import ANTENNAS_ONLY, Clock, RecordingRobot, laid_down, linked, run_for, spread, until
+from .doubles import ANTENNAS_ONLY, Clock, Frames, RecordingRobot, laid_down, linked, run_for, spread, until
 
 FRAME = 1 / RATE_HZ
 
@@ -174,13 +175,9 @@ async def test_asleep_for_a_while_it_lies_down_unpowered_and_a_glance_lifts_its_
 
     animator.engaged(frozenset({Use.VOICE}))
     lain = len(motors.events)
-
-    def frame() -> None:
-        clock.now += FRAME
-        animator.heartbeat()
-
-    await until(lambda: abs(motors.at.antennas[1] - base(GLANCE).antennas[1]) < 0.05, each=frame)
-    await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await frames.until(lambda: abs(motors.at.antennas[1] - base(GLANCE).antennas[1]) < 0.05)
+        await animator.close()
     risen = motors.events[lain : motors.events.index(("torque", True, ANTENNAS_ONLY)) + 1]
     assert risen == [("torque", True, ANTENNAS_ONLY)], "the antennas on at once, no soft start of the head to wait for"
     assert motors.events.count(("torque", True)) == 1, "the head's motors left off since it lay down"
@@ -192,15 +189,11 @@ async def test_once_the_conversation_goes_on_the_head_rises_softly_from_where_it
     motors = RecordingRobot(clock=clock)
     animator = await lain_down(clock, motors)
     animator.engaged(frozenset({Use.VOICE}))
-
-    def frame() -> None:
-        clock.now += FRAME
-        animator.heartbeat()
-
-    await until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events, each=frame)
-    animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
-    await until(lambda: motors.at.pitch < 0, each=frame)
-    await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await frames.until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events)
+        animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
+        await frames.until(lambda: motors.at.pitch < 0)
+        await animator.close()
     assert ("goto", REST, SOFT_S) in motors.events, "the head rises as in P2, then up"
 
 
@@ -208,16 +201,12 @@ async def test_rising_from_a_glance_a_move_waits_for_the_head_and_a_stop_lays_th
     clock, motors = Clock(), RecordingRobot()
     animator = await lain_down(clock, motors)
     animator.engaged(frozenset({Use.VOICE}))
-
-    def frame() -> None:
-        clock.now += FRAME
-        animator.heartbeat()
-
-    await until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events, each=frame)
-    motors.waits["goto"] = asyncio.Event()  # the head rising takes its time
-    animator.engaged(frozenset({Use.VOICE, Use.TOOL}))  # the assistant's tool: the head is needed
-    nod = asyncio.create_task(animator.show(Gesture.NOD))
-    await until(lambda: motors.events[-1][0] == "goto", each=frame)
+    with Frames(clock, heard=animator) as frames:
+        await frames.until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events)
+        motors.waits["goto"] = asyncio.Event()  # the head rising takes its time
+        animator.engaged(frozenset({Use.VOICE, Use.TOOL}))  # the assistant's tool: the head is needed
+        nod = asyncio.create_task(animator.show(Gesture.NOD))
+        await frames.until(lambda: motors.events[-1][0] == "goto")
     clock.now += 5  # longer than the nod
     await asyncio.sleep(0.1)
     assert not nod.done(), "not shown while the head rises"
@@ -235,45 +224,32 @@ async def test_lying_asleep_it_raises_its_head_to_speak_unprompted() -> None:
     animator = await lain_down(clock, motors)
     lain = len(motors.events)
     animator.behavior(Behavior.SPEAKING)  # an announcement, no wake before it
-
-    def frame() -> None:
-        clock.now += FRAME
-        animator.heartbeat()
-
-    await until(lambda: ("goto", REST, SOFT_S) in motors.events[lain:], each=frame)
-    await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await frames.until(lambda: ("goto", REST, SOFT_S) in motors.events[lain:])
+        await animator.close()
 
 
 async def test_without_a_second_turn_the_antennas_fold_and_lose_their_power_as_it_sleeps_again() -> None:
     clock, motors = Clock(), RecordingRobot()
     animator = await lain_down(clock, motors)
     animator.engaged(frozenset({Use.VOICE}))
-
-    def frame() -> None:
-        clock.now += FRAME
-        animator.heartbeat()
-
-    await until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events, each=frame)
-    animator.behavior(Behavior.SPEAKING)
-    for _ in range(30):  # the answer, the antennas still up
-        frame()
-        await asyncio.sleep(0)
-    assert not laid_down(motors.events)
-    perked = motors.events.index(("torque", True, ANTENNAS_ONLY))
-    animator.engaged(frozenset())
-    animator.behavior(Behavior.IDLE)  # the answer played: asleep again
-    asleep = clock.now
-    await until(lambda: laid_down(motors.events), each=frame)
-    try:
-        assert clock.now - asleep < 1, "at once, not five minutes later"
-        assert motors.events[-2][-1] == ANTENNAS_ONLY, "the antennas fold"
-        for _ in range(90):  # then 3 s asleep
-            frame()
-            await asyncio.sleep(0.005)
-        assert ("torque", True) not in motors.events[perked:], "the head never rose"
-        assert motors.events.count(("torque", True, ANTENNAS_ONLY)) == 1, "nor the antennas again"
-    finally:
-        await animator.close()
+    with Frames(clock, heard=animator) as frames:
+        await frames.until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events)
+        animator.behavior(Behavior.SPEAKING)
+        await frames.run(30)  # the answer, the antennas still up
+        assert not laid_down(motors.events)
+        perked = motors.events.index(("torque", True, ANTENNAS_ONLY))
+        animator.engaged(frozenset())
+        animator.behavior(Behavior.IDLE)  # the answer played: asleep again
+        await frames.run(RATE_HZ)
+        try:
+            assert laid_down(motors.events), "at once, not five minutes later"
+            assert motors.events[-2][-1] == ANTENNAS_ONLY, "the antennas fold"
+            await frames.run(90)  # then 3 s asleep
+            assert ("torque", True) not in motors.events[perked:], "the head never rose"
+            assert motors.events.count(("torque", True, ANTENNAS_ONLY)) == 1, "nor the antennas again"
+        finally:
+            await animator.close()
 
 
 def test_identifying_or_speaking_keeps_a_sleeping_robot_up() -> None:
@@ -439,28 +415,33 @@ async def test_a_robot_lost_on_the_way_lies_down_with_its_motors_off() -> None:
     await animator.close()
 
 
-async def test_asked_to_identify_while_lying_down_it_wiggles_its_antennas_alone() -> None:
+@pytest.mark.parametrize("asked", ["lying", "lying down"])
+async def test_asked_to_identify_while_lying_down_it_wiggles_its_antennas_alone_in_full(asked: str) -> None:
     clock = Clock()
     motors = RecordingRobot(clock=clock)  # a motion takes its time
+    if asked == "lying down":
+        motors.waits["lie down"] = asyncio.Event()
     animator = Animator(SafeRobot(motors, clock=clock), sleep_after_s=1, clock=clock)
-    await animator.start()  # not paired yet: no link
-
-    def frame() -> None:
-        clock.now += FRAME
-
-    await until(lambda: ("torque", False) in motors.events, each=frame)
-    animator.identify()
-    lain = len(motors.events)
-    await until(lambda: any(abs(p.antennas[1] - REST.antennas[1]) > 0.2 for p in motors.targets), each=frame)
-    assert all(p.pitch == SLEEP.pitch for p in motors.targets[-5:]), "the head left lying"
-    await until(lambda: motors.events[-1] == ("torque", False), each=frame)
-    for _ in range(90):  # then 3 s asleep
-        frame()
-        await asyncio.sleep(0.005)
-    await animator.close()
+    with Frames(clock) as frames:
+        await animator.start()  # not paired yet: no link
+        if asked == "lying":
+            await frames.until(lambda: laid_down(motors.events))
+            animator.identify()
+            lain = len(motors.events)
+        else:
+            await frames.until(lambda: motors.events[-1:] == [("lie down", SOFT_S)])
+            animator.identify()  # asked as the head goes down
+            lain = len(motors.events) + 1  # once its motors are off
+            motors.waits.pop("lie down").set()
+        sent = len(motors.targets)
+        await frames.run(round((IDENTIFY.duration + SOFT_S + 3) * RATE_HZ))  # its wiggle, its fold, then 3 s asleep
+        await animator.close()
     after = motors.events[lain:]
-    assert after[0] == ("torque", True, ANTENNAS_ONLY) and ("torque", True) not in after, "the head never powered"
+    assert after[:1] == [("torque", True, ANTENNAS_ONLY)] and ("torque", True) not in after, "antennas alone"
     assert after.count(("torque", True, ANTENNAS_ONLY)) == 1, "the antennas fold once, for good"
+    assert all(p.pitch == SLEEP.pitch for p in motors.targets[sent:]), "the head left lying"
+    right = [p.antennas[1] for p in motors.targets[sent:]]
+    assert max(right) - min(right) > 1.0, "the whole wiggle, wide"
 
 
 async def test_a_lie_down_whose_motors_would_not_turn_off_is_tried_again() -> None:
@@ -483,45 +464,43 @@ async def test_a_day_with_the_robot_each_motor_on_only_while_needed_and_down_aft
     linked = True
 
     async def run(seconds: float) -> list[tuple[object, ...]]:
-        """The events of `seconds` on its clock, half a second at a time, a frame of the loop each."""
+        """The events of `seconds` of frames on its clock."""
         start = len(motors.events)
-        for _ in range(round(seconds * 2)):
-            clock.now += 0.5
-            if linked:
-                animator.heartbeat()
-            await asyncio.sleep(1.2 / RATE_HZ)
+        frames.heard = animator if linked else None
+        await frames.run(round(seconds * RATE_HZ))
         return motors.events[start:]
 
     def lay(events: list[tuple[object, ...]]) -> bool:
         return any(e[0] == "lie down" for e in events)
 
-    await animator.start()
-    try:
-        assert lay(await run(65)), "asleep a minute: it lies down"
-        animator.engaged(frozenset({Use.VOICE}))
-        glance = await run(2)
-        assert glance[0] == ("torque", True, ANTENNAS_ONLY) and ("torque", True) not in glance, "a glance: antennas"
-        animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
-        rising = await run(5)
-        assert ("goto", REST, SOFT_S) in rising, "the conversation goes on: the head rises"
-        animator.engaged(frozenset())
-        assert not lay(await run(30)), "asleep half a minute: still up, its time counts from now"
-        assert lay(await run(35)), "then down after its minute"
+    with Frames(clock) as frames:
+        await animator.start()
+        try:
+            assert lay(await run(65)), "asleep a minute: it lies down"
+            animator.engaged(frozenset({Use.VOICE}))
+            glance = await run(2)
+            assert glance[0] == ("torque", True, ANTENNAS_ONLY) and ("torque", True) not in glance, "a glance: antennas"
+            animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
+            rising = await run(5)
+            assert ("goto", REST, SOFT_S) in rising, "the conversation goes on: the head rises"
+            animator.engaged(frozenset())
+            assert not lay(await run(30)), "asleep half a minute: still up, its time counts from now"
+            assert lay(await run(35)), "then down after its minute"
 
-        animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
-        await run(5)
-        linked = False  # the core silent in the middle of a conversation: held at rest
-        assert not lay(await run(30))
-        down = await run(35)
-        assert lay(down), "held at rest a minute: down, the conversation notwithstanding"
-        animator.engaged(frozenset({Use.VOICE}))  # still told it is awake, the core still silent
-        assert ("torque", True, ANTENNAS_ONLY) not in await run(5), "and it stays down"
+            animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
+            await run(5)
+            linked = False  # the core silent in the middle of a conversation: held at rest
+            assert not lay(await run(30))
+            down = await run(35)
+            assert lay(down), "held at rest a minute: down, the conversation notwithstanding"
+            animator.engaged(frozenset({Use.VOICE}))  # still told it is awake, the core still silent
+            assert ("torque", True, ANTENNAS_ONLY) not in await run(5), "and it stays down"
 
-        animator.engaged(frozenset())
-        animator.identify()
-        wiggle = await run(3)
-        assert wiggle[0] == ("torque", True, ANTENNAS_ONLY) and ("torque", True) not in wiggle, "identify: antennas"
-        assert wiggle[-1] == ("torque", False), "folded again once done"
-        assert not await run(10), "then nothing"
-    finally:
-        await animator.close()
+            animator.engaged(frozenset())
+            animator.identify()
+            wiggle = await run(3)
+            assert wiggle[0] == ("torque", True, ANTENNAS_ONLY) and ("torque", True) not in wiggle, "identify: antennas"
+            assert wiggle[-1] == ("torque", False), "folded again once done"
+            assert not await run(10), "then nothing"
+        finally:
+            await animator.close()

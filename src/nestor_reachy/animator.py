@@ -289,14 +289,15 @@ class Animator(Body):
             while not robot.halted:  # P4: nothing moves again
                 power = robot.power
                 wanted = self._wanted(power)
+                began = self._clock()
                 if wanted is power:
                     await robot.set_target(self.target())
                 elif wanted is Power.OFF:
-                    await robot.rest()
+                    await robot.rest()  # P3, P5: what it is asked meanwhile waits for it to lie down
+                    self._postpone(self._clock() - began)
                 elif wanted is Power.ANTENNAS:
                     await robot.perk()  # P5: a glance after a long sleep, or identifying itself
                 else:  # P2, P5: the head rises first, the gestures wait for it
-                    began = self._clock()
                     await robot.start()
                     self._follower.reset(REST)
                     self._postpone(self._clock() - began)
@@ -342,8 +343,9 @@ class Animator(Body):
                     self._gaze.saw(faces, self._head)
 
     def _postpone(self, by: float) -> None:
-        """What the robot was asked to show while the head rose is shown once it is up, from its start; the core's
-        expressions went with its words, and are not held back."""
+        """What the robot was asked to show while the head rose or lay down is shown once it is still, from its start
+        (anything asked before had ended, or it would not have lain down); the core's expressions went with its words,
+        and are not held back."""
         if self._identify_at is not None:
             self._identify_at += by
         for move in self._moves.values():
