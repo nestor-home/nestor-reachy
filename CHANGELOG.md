@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/nestor-home/nestor-reachy/compare/v0.11.0...v0.12.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** satellite SDK 0.15, no sound while the assistant works ([#114](https://github.com/nestor-home/nestor-reachy/issues/114))
+
+### Bug Fixes
+
+* **deps:** satellite SDK 0.15, no sound while the assistant works ([#114](https://github.com/nestor-home/nestor-reachy/issues/114)) ([df7384d](https://github.com/nestor-home/nestor-reachy/commit/df7384df8970fb39e8264f60798a3bf8eef5a6e1))
+
 ## [0.11.0](https://github.com/nestor-home/nestor-reachy/compare/v0.10.0...v0.11.0) (2026-12-22)
 
 
