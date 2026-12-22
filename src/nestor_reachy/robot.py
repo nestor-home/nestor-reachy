@@ -111,7 +111,8 @@ class Power(Enum):
     ON = "on"  # all on, the head not yet held: as the daemon starts, or rising to rest (`start`)
     UP = "up"  # all on, holding the targets
     ANTENNAS = "antennas"  # the antennas' alone, holding theirs; the head lies where it lay (`perk`)
-    OFF = "off"  # all off, the head lying (`rest`)
+    LYING = "lying"  # lying down, the motors not yet off (`rest`, tried again until they are)
+    OFF = "off"  # all off, the head lying
 
 
 class SafeRobot:
@@ -175,14 +176,18 @@ class SafeRobot:
         return wanted
 
     async def rest(self) -> None:
-        """P3, P5: the head (the antennas alone when `ANTENNAS`) lies down softly, then the motors are off."""
-        power, self.power = self.power, Power.OFF
+        """P3, P5: the head (the antennas alone when `ANTENNAS`) lies down softly, then the motors are off; `OFF` only
+        once they are, so that a failure is tried again by the next call."""
+        power = self.power
         if power is Power.OFF:
             return
+        self.power = Power.LYING  # no target from now on
         try:
             await self._command(lambda: self._robot.lie_down(SOFT_S, head=power is not Power.ANTENNAS))
         finally:  # lying down failed or not, the motors go off
             await self._command(lambda: self._robot.torque(False))
+            if self.power is Power.LYING:
+                self.power = Power.OFF
 
     def halt(self) -> None:
         """P4: the motors off now, without a motion, for good. Latched at once: nothing is sent after this call."""

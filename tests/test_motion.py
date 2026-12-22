@@ -3,7 +3,7 @@ import math
 
 from nestor_reachy import Pose
 from nestor_reachy.motion import HEARD_AFTER_S, JOIN_S, SPEAKER_HOLDS_S, Follower, Joiner, Loudness
-from nestor_reachy.pose import CEILING, FOLLOW_PACE, LOUDNESS_RATE
+from nestor_reachy.pose import CEILING, FOLLOW_PACE, LIMITS, LOUDNESS_RATE
 
 from .doubles import peak_speeds, tone, within
 
@@ -29,7 +29,7 @@ def test_a_target_the_motors_can_follow_is_sent_as_it_is() -> None:
     def swing(t: float) -> float:  # from still, at 2 Hz: up to 190°/s for the head
         return 1 - math.cos(2 * math.pi * 2 * t)
 
-    quick = [Pose(yaw=15 * swing(k * DT), antennas=(0.5 * swing(k * DT), 0.0)) for k in range(60)]
+    quick = [Pose(yaw=15 * swing(k * DT), antennas=(-0.5 * swing(k * DT), 0.0)) for k in range(60)]
     assert [joiner.step(p, DT) for p in quick] == quick, "nothing smoothed away, nothing slowed down"
 
 
@@ -79,3 +79,11 @@ def test_however_quick_the_frames_nothing_is_sent_faster_than_the_motors_can() -
     joiner, dt = Joiner(Pose()), 1 / 1000
     sent = [joiner.step(Pose(yaw=5.0 * k, antennas=(0.3 * k, 0.0)), dt) for k in range(1, 40)]
     assert within(peak_speeds([Pose(), *sent], dt), CEILING)
+
+
+def test_a_joined_jump_never_takes_a_target_beyond_the_limits() -> None:
+    hanging = LIMITS.antenna_hanging_rad
+    joiner = Joiner(Pose(antennas=(hanging, 0.0)))
+    sent = [joiner.step(Pose(), DT)]  # a jump away from the edge: its gap is taken up over `JOIN_S`
+    sent += [joiner.step(Pose(antennas=(hanging * min(1.0, k / 5), 0.0)), DT) for k in range(1, 12)]  # back to it
+    assert all(p == p.clamped() for p in sent), "the gap left to take up never pushes past the edge"

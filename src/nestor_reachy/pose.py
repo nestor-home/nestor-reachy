@@ -260,8 +260,9 @@ def min_jerk(s: float) -> float:
     return s * s * s * (10 - 15 * s + 6 * s * s)
 
 
-# Identifying itself: the antennas alone (safe while the head rests), wide and for about 2 s, seen across the room.
-IDENTIFY = keyframes(*(Pose(antennas=(-0.7 * side, 0.7 * side)) for side in (1, -1) * 5))
+# Identifying itself: the antennas alone (safe while the head rests), wide and for about 2 s, seen across the room:
+# raised high, then back to hanging, which `REST` leaves little room past.
+IDENTIFY = keyframes(*[Pose(antennas=(-1.0, 1.0)), Pose(antennas=(0.3, -0.3))] * 5)
 
 # Every gesture moves the antennas too: with the head's motors off (a glance after a long sleep), they alone show it.
 GESTURES: dict[Gesture, Clip] = {

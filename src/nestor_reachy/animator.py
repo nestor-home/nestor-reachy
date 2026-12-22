@@ -246,16 +246,20 @@ class Animator(Body):
         return now - self._dormant_since >= self._sleep_after_s
 
     def _wanted(self, power: Power) -> Power:
-        """The motors it needs, from those it has. The head up for a conversation (or anything but the voice alone),
-        or asleep, for a move the assistant asked or for speaking unprompted. The antennas alone, lying, for a glance
-        or to identify itself: up, the head stays up. The head up, it lies down once dormant (P5); the antennas alone,
-        they fold at once."""
+        """The motors it needs, from those it has. Held at rest (no link, a silent core) for `sleep_after_s`, none,
+        whatever occupies it. Otherwise the head up for a conversation (or anything but the voice alone), or asleep,
+        for a move the assistant asked or for speaking unprompted. The antennas alone, lying, for a glance or to
+        identify itself: up, the head stays up. The head up, it lies down once dormant (P5); the antennas alone, they
+        fold at once."""
+        dormant = self.dormant()  # every frame: its time counts again from whenever it was not
+        if dormant and self.resting:
+            return Power.OFF
         stance = self.stance
         unprompted = self._unprompted and self._behavior is Behavior.SPEAKING
         if stance is FULL or (stance is ASLEEP and (self._showing or unprompted)):
             return Power.UP
         if power in (Power.UP, Power.ON):
-            return Power.OFF if self.dormant() else Power.UP
+            return Power.OFF if dormant else Power.UP
         return Power.ANTENNAS if stance is GLANCE or self._identifying(self._clock()) else Power.OFF
 
     async def start(self) -> None:

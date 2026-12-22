@@ -66,7 +66,7 @@ class Follower:
 class Joiner:
     """Targets as the motors get them. A target that goes on as its motion was heading passes as it is; one that jumps
     (one move replacing another, a frame late) is joined: the gap is taken up at once, then let go over `JOIN_S` in
-    minimum jerk. Whatever comes, what is sent never moves faster than `CEILING`."""
+    minimum jerk. Whatever comes, what is sent never moves faster than `CEILING` nor goes beyond `LIMITS`."""
 
     def __init__(self, at: Pose) -> None:
         self.sent = self._target = at  # what was last sent
@@ -86,7 +86,7 @@ class Joiner:
             self._velocity = tuple((b - a) / dt for a, b in zip(was, now, strict=True)) if dt else self._velocity
         self._target = target
         wanted = target + self._gap.scaled(1 - min_jerk(min(1.0, self._since / JOIN_S)))
-        self.sent = toward(self.sent, wanted, dt, CEILING)
+        self.sent = toward(self.sent, wanted.clamped(), dt, CEILING)  # a gap taken up never passes `LIMITS`
         return self.sent
 
 
