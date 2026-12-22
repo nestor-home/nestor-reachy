@@ -70,15 +70,14 @@ def test_no_move_needs_the_safety_layer_to_slow_it_down_whatever_it_goes_with() 
         assert within(peak_speeds(poses, dt), SPEEDS), (name, behavior)
 
 
-def test_a_nod_dips_a_shake_turns_both_ways_a_tilt_leans_and_each_moves_the_antennas_too() -> None:
+def test_a_nod_dips_a_shake_turns_both_ways_and_each_moves_the_antennas_too() -> None:
     def extent(clip: Clip, axis: str) -> tuple[float, float]:
         values = [getattr(p, axis) for p in clip.samples]
         return min(values), max(values)
 
-    nod, shake, tilt = GESTURES[Gesture.NOD], GESTURES[Gesture.SHAKE], GESTURES[Gesture.TILT]
+    nod, shake = GESTURES[Gesture.NOD], GESTURES[Gesture.SHAKE]
     assert extent(nod, "pitch")[1] > 5 and extent(nod, "yaw") == (0, 0)
     assert extent(shake, "yaw")[0] < -4 and extent(shake, "yaw")[1] > 4 and extent(shake, "pitch") == (0, 0)
-    assert extent(tilt, "roll")[1] > 6
     for gesture, clip in GESTURES.items():
         assert max(abs(a) for p in clip.samples for a in p.antennas) > 0.15, f"{gesture}: shown with the head off"
     assert {p.antennas for p in IDENTIFY.samples} != {(0, 0)}

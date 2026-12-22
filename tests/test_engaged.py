@@ -15,7 +15,6 @@ from nestor_reachy.pose import EXPRESSIONS, GESTURES, Clip, Gesture, Pose, Sound
 from .doubles import Clock, RecordingRobot, frames, linked, on_the_clock, reach, run_for, spread, until
 
 VOICE = frozenset({Use.VOICE})
-WAKE = Sound(b"\x01\x00" * 160, 16000)
 
 
 def woken(animator: Animator) -> None:
@@ -27,10 +26,9 @@ def woken(animator: Animator) -> None:
 def test_woken_it_glances_then_gives_its_full_attention_as_the_exchange_goes_on_and_lowers_its_head_asleep() -> None:
     clock = Clock()
     played: list[tuple[bytes, int]] = []
-    animator = linked(clock, vocabulary=Vocabulary(wake=WAKE), cue=lambda pcm, rate: played.append((pcm, rate)))
+    animator = linked(clock, cue=lambda pcm, rate: played.append((pcm, rate)))
     asleep = run_for(animator, clock, 2)[-1]
     woken(animator)
-    assert played == [(WAKE.pcm, WAKE.rate)], "its wake sound"
     glancing = run_for(animator, clock, 0.6)
     glance = run_for(animator, clock, 1.5)[-1]
     assert spread(glancing[-1]) > 0.8 and spread(asleep) < 0, "the antennas up within a moment"
@@ -44,7 +42,7 @@ def test_woken_it_glances_then_gives_its_full_attention_as_the_exchange_goes_on_
     assert abs(run_for(animator, clock, 3)[-1].pitch - asleep.pitch) < 0.5, "asleep again"
     woken(animator)
     assert abs(run_for(animator, clock, 2)[-1].pitch - glance.pitch) < 0.5, "the next wake is a glance again"
-    assert len(played) == 2
+    assert played == [], "silent: a sound would cover a request said in the same breath"
 
 
 @pytest.mark.parametrize("use", [Use.CALL, Use.LIVE, Use.SNAPSHOT, Use.TOOL])
@@ -55,15 +53,19 @@ def test_anything_else_that_occupies_it_lifts_its_head_fully(use: Use) -> None:
     assert run_for(animator, clock, 2)[-1].pitch < 0
 
 
-def test_a_quick_request_done_it_nods_and_goes_back_to_sleep_without_waiting() -> None:
+def test_a_glance_lasts_through_the_answer_and_what_became_of_it_then_it_sleeps_again() -> None:
     clock = Clock()
     animator = linked(clock)
     woken(animator)
     glance = run_for(animator, clock, 2)[-1]
-    animator.acknowledge(Meaning.DONE)
-    animator.engaged(frozenset())  # the core puts it to sleep right after the nod's cue
-    after = run_for(animator, clock, GESTURES[Gesture.NOD].duration)
-    assert max(p.pitch for p in after) > glance.pitch + 4, "it nods on its way down"
+    animator.behavior(Behavior.SPEAKING)
+    for meaning in Meaning:
+        animator.acknowledge(meaning)  # the SDK's sounds alone
+    answering = run_for(animator, clock, 2)
+    assert all(abs(p.pitch - glance.pitch) < 1.5 for p in answering), "the head neither rises nor nods"
+    animator.behavior(Behavior.LISTENING)
+    assert abs(run_for(animator, clock, 2)[-1].pitch - glance.pitch) < 2, "listening for a second turn, still a glance"
+    animator.engaged(frozenset())  # none came
     assert abs(run_for(animator, clock, 2)[-1].pitch - REST.pitch) < 0.5
 
 
@@ -78,42 +80,6 @@ def test_once_the_conversation_ends_it_stops_listening_but_a_voice_goes_on_speak
     animator.played(loud(1.0), 16000)
     moving = run_for(animator, clock, 1)
     assert reach(moving) > 0.5, "speaking, asleep or not"
-
-
-@pytest.mark.parametrize(
-    ("meaning", "axis"),
-    [(Meaning.HEARD, "roll"), (Meaning.DONE, "pitch"), (Meaning.FAILED, "yaw")],
-    ids=["heard, it tilts its head", "done, it nods", "no answer, it shakes its head"],
-)
-def test_it_shows_what_became_of_a_turn_with_its_gesture(meaning: Meaning, axis: str) -> None:
-    clock = Clock()
-    animator = linked(clock)
-    animator.engaged(frozenset({Use.LIVE}))
-    before = run_for(animator, clock, 2)[-1]
-    animator.acknowledge(meaning)
-    gesture = run_for(animator, clock, GESTURES[next(g for g in Gesture if axis_of(g) == axis)].duration + 0.5)
-    assert max(abs(getattr(p, axis) - getattr(before, axis)) for p in gesture) > 4
-    assert abs(getattr(gesture[-1], axis) - getattr(before, axis)) < 0.5, "then the attitude again"
-
-
-def axis_of(gesture: Gesture) -> str:
-    return {Gesture.TILT: "roll", Gesture.NOD: "pitch", Gesture.SHAKE: "yaw"}[gesture]
-
-
-def test_still_at_work_it_tilts_its_head_only_once_a_gesture_is_over_but_an_outcome_cuts_in() -> None:
-    clock = Clock()
-    animator = linked(clock)
-    animator.engaged(frozenset({Use.LIVE}))
-    base = run_for(animator, clock, 2)[-1]
-    animator.acknowledge(Meaning.DONE)
-    run_for(animator, clock, 0.2)
-    animator.acknowledge(Meaning.HEARD)
-    assert max(abs(p.roll - base.roll) for p in run_for(animator, clock, 0.5)) < 0.5, "the nod goes on, no tilt"
-    animator.acknowledge(Meaning.FAILED)
-    assert max(abs(p.yaw - base.yaw) for p in run_for(animator, clock, 1)) > 3, "the shake cuts in"
-    run_for(animator, clock, GESTURES[Gesture.SHAKE].duration)
-    animator.acknowledge(Meaning.HEARD)
-    assert max(p.roll - base.roll for p in run_for(animator, clock, 1)) > 4, "once it is over"
 
 
 def loud(seconds: float) -> bytes:
@@ -212,7 +178,6 @@ async def test_a_move_lasts_while_the_core_waits_in_silence_but_a_lost_link_rest
 @pytest.mark.parametrize(
     ("shown", "replace"),
     [
-        (Gesture.SHAKE, lambda animator: animator.acknowledge(Meaning.DONE)),
         (Expression.JOY, lambda animator: animator.expression(Expression.SIGH, 1.0)),
         (Gesture.NOD, lambda animator: asyncio.ensure_future(animator.show(Gesture.SHAKE))),
     ],

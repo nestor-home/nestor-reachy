@@ -2,19 +2,18 @@
 
 import asyncio
 
-from nestor_satellite import Attention, Behavior, Expression, Meaning, Use
+from nestor_satellite import Attention, Behavior, Expression, Use
 
 from nestor_reachy import REST, SPEEDS, Animator, Limits, Pose, SafeRobot, Speeds
 from nestor_reachy.pose import (
     ASLEEP,
+    EXPRESSIONS,
     FULL,
-    GESTURES,
     GLANCE,
     IDENTIFY,
     MIN_JERK_PEAK,
     RATE_HZ,
     SLEEP,
-    Gesture,
     base,
     travel_s,
 )
@@ -184,7 +183,36 @@ async def test_once_the_conversation_goes_on_the_head_rises_softly_from_where_it
     assert ("goto", REST, rise) in motors.events, "the head rises as in P2, then up"
 
 
-def test_identifying_nodding_or_speaking_keeps_a_sleeping_robot_up() -> None:
+async def test_without_a_second_turn_the_antennas_fold_and_lose_their_power_as_it_sleeps_again() -> None:
+    clock, motors = Clock(), RecordingRobot()
+    animator = await lain_down(clock, motors)
+    animator.attention(Attention.GLANCE)
+    animator.engaged(frozenset({Use.VOICE}))
+
+    def frame() -> None:
+        clock.now += FRAME
+        animator.heartbeat()
+
+    await until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events, each=frame)
+    animator.behavior(Behavior.SPEAKING)
+    for _ in range(30):  # the answer, the antennas still up
+        frame()
+        await asyncio.sleep(0)
+    assert not laid_down(motors.events)
+    perked = motors.events.index(("torque", True, ANTENNAS_ONLY))
+    animator.engaged(frozenset())
+    animator.behavior(Behavior.IDLE)  # the answer played: asleep again
+    asleep = clock.now
+    await until(lambda: laid_down(motors.events), each=frame)
+    try:
+        assert clock.now - asleep < 1, "at once, not five minutes later"
+        assert motors.events[-2][-1] == ANTENNAS_ONLY, "the antennas fold"
+        assert ("torque", True) not in motors.events[perked:], "the head never rose"
+    finally:
+        await animator.close()
+
+
+def test_identifying_or_speaking_keeps_a_sleeping_robot_up() -> None:
     clock = Clock()
     animator = Animator(SafeRobot(RecordingRobot()), sleep_after_s=10, clock=clock)
     animator.connected(True)
@@ -200,9 +228,6 @@ def test_identifying_nodding_or_speaking_keeps_a_sleeping_robot_up() -> None:
     assert not animator.dormant(), "the time asleep counts again from now"
     clock.now += 10
     assert animator.dormant()
-    animator.heartbeat()
-    animator.acknowledge(Meaning.DONE)
-    assert not animator.dormant(), "it rises to nod"
 
 
 def test_without_a_link_the_robot_stays_at_rest() -> None:
@@ -234,10 +259,10 @@ def test_a_dropped_link_rests_the_robot_at_once() -> None:
 def test_heartbeats_keep_the_gesture_going() -> None:
     clock = Clock()
     animator = linked(clock, Behavior.SPEAKING)
-    calm = run_for(animator, clock, 5)[-1]
-    animator.acknowledge(Meaning.DONE)
-    nod = run_for(animator, clock, GESTURES[Gesture.NOD].duration)
-    assert max(p.pitch for p in nod) > calm.pitch + 4, "nodding, five seconds on"
+    run_for(animator, clock, 5)
+    animator.expression(Expression.EXCITED, 1.0)
+    excited = run_for(animator, clock, EXPRESSIONS[Expression.EXCITED].duration)
+    assert spread(max(excited, key=spread)) - spread(excited[0]) > 0.3, "excited, five seconds on"
 
 
 async def test_the_robot_is_animated_at_30_hz() -> None:

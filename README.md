@@ -31,13 +31,12 @@ room without sending a sound.
 | State | The robot |
 |---|---|
 | At rest | head lowered, antennas down and still |
-| Woken | a glance: the antennas rise, the head barely lifts, a short wake sound (the SDK's); the microphone already goes to Nestor |
-| A quick request done | a nod, with the SDK's rising chime, then straight back to sleep |
-| The exchange goes on | the head comes up and turns to the person who woke it (Nestor says when: it asked something, or a second request came) |
+| Woken | a silent glance: the antennas rise, the head barely lifts, through the answer and the listening after it; the microphone already goes to Nestor |
+| No second turn | straight back to sleep; when its motors were off, the antennas fold and lose their power again at once |
+| A second turn answered | the head comes up and turns to the person who woke it (Nestor says when) |
 | Anything else in use | head up: in a call, watched through its camera, taking a picture, or moving for the assistant |
 | Listening, thinking, speaking | as Nestor says; while its voice plays, the head sways with it |
-| Heard, at work on it | a tilt of the head, antennas lifted, with the SDK's soft note (`--no-heard-cue`: the gesture alone) |
-| No answer | a shake of the head, with the SDK's two low notes, and no words |
+| Heard, at work on it; done; no answer | the SDK's short sounds, no gesture (`--no-heard-cue`: none while at work) |
 
 ```bash
 nestor-reachy run --room salon --wake-word Reachy --wake-variants Ritchie   # only until Nestor gives its word
@@ -138,7 +137,8 @@ Safety lives on the device:
 - the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
 - asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,
   the antennas' motors alone turn on and the antennas rise at once, the head left lying; the head's
-  turn on and it rises (about 3 s) only when the exchange goes on or something else needs it.
+  turn on and it rises (about 3 s) only when the exchange goes on or something else needs it; otherwise
+  the antennas fold and turn off again as soon as it sleeps.
 
 `nestor-reachy stop` (or SIGQUIT to the driver) is the emergency stop: the motors turn off at once,
 without a motion, until the driver starts again. It tells the drivers of that daemon run by the same

@@ -25,7 +25,7 @@ src/nestor_reachy/
 │                 jerk, Pollen's recordings fitted), limits and speed shares
 ├── motion.py     the slow layer's follower (bounded speed and acceleration), the voice's loudness
 ├── gaze.py       Ears and Eyes ports, Gaze: the person who woke it, by voice then face, dead zones (pure)
-├── animator.py   the satellite's Body: latest intents, attention and what engages it, identify, acknowledge, the
+├── animator.py   the satellite's Body: latest intents, attention and what engages it, identify, the
 │                 assistant's moves (`show`), 30 Hz loop, watchdog → rest, senses and beams only while awake
 ├── tools.py      the assistant's one tool (device.tools): emote (yes, no, an expression), through `show`
 ├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5, antennas alone), the Reachy Mini adapter, the

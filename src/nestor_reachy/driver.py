@@ -5,12 +5,11 @@ capabilities follow from the microphone and the speaker it is given; it has no s
 goes to the core only once woken, by the household's word that the core gives and its `wake` engines hear on the
 device (its own `wake_word` until then), or by `satellite.wake()`; its `vad` tells the core when people speak in the
 room while it sleeps, without sending a sound. The body shows how far it turns to people: head lowered at rest; woken,
-a glance (antennas up, the head barely lifted, a short sound); the head up once the conversation goes on or anything
-else occupies it (a call, a person watching, a picture, a tool). It shows what became of a turn without a word: heard,
-a tilt of the head; a quick action done, a nod, then straight back to sleep; no answer, a shake of the head; its
-speaker plays the SDK's short sound for each of `cues`. While its voice plays, the head sways with it (the speaker
-tells the body what it plays). With a body, the assistant can move it in the conversations that go through it
-(`device.tools`: `emote`, a yes, a no or an emotion).
+a silent glance (antennas up, the head barely lifted), then back to sleep without a second turn; the head up once a
+second turn is answered or anything else occupies it (a call, a person watching, a picture, a tool). What became of a
+turn is a sound: its speaker plays the SDK's short sound for each of `cues`. While its voice plays, the head sways
+with it (the speaker tells the body what it plays). With a body, the assistant can move it in the conversations that
+go through it (`device.tools`: `emote`, a yes, a no or an emotion).
 
 Reachy has a speaker and no screen: it is paired with an enrollment code (a pairing URI given in its
 configuration, `NESTOR_PAIRING_URI` by default), or by typing in Nestor the device code it says on its
@@ -96,7 +95,7 @@ class ReachySatellite:
         """`core` may be `None` when a pairing URI says where it is; `enrollment` is a pairing URI or an
         enrollment code (by default `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ`). Asleep for
         `sleep_after_s`, the robot lies down and turns its motors off. `ears` and `eyes` turn the head: without a
-        robot, they are not read. `vocabulary`: its expressions and wake sound. `cues`: the acknowledgements its speaker
+        robot, they are not read. `vocabulary`: its expressions. `cues`: the acknowledgements its speaker
         plays a sound for (all by default)."""
         self._robot = robot
         self.animator = (

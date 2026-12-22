@@ -6,16 +6,16 @@ A target is three layers added together, then clamped to `LIMITS`:
   (`REST`); at a glance, the head barely lifts and the antennas rise; in a conversation, the head is up. On it, the
   attitude (`attitude`: breathing, leaning in to listen, a wandering gaze while thinking) and the gaze toward the
   person. The animator smooths this layer (`motion.Follower`), no faster than `SLOW`;
-- a **move** (`Clip`): a gesture (a tilt, a nod, a shake of the head), an expression, or a wiggle of the antennas to
+- a **move** (`Clip`): a gesture (a nod, a shake of the head), an expression, or a wiggle of the antennas to
   identify itself, as offsets from zero back to zero, no faster than `MOVES`. The built-in ones are keyframes joined
   in minimum jerk, timed from `MOVES` (`keyframes`); a recording of Pollen's emotions library replaces an expression
   when it fits (`fitted`);
 - the **speech sway** (`sway`): small head motion that follows the loudness of the voice being played, no faster
   than `SWAY`.
 
-`SLOW`, `MOVES` and `SWAY` add up to `SPEEDS`, the speed `SafeRobot` never lets a target exceed: no layer relies on
-it to be slowed down. Moves rarely overlap (an acknowledgement and an expression, or identifying itself while one
-plays); when they do, `SafeRobot` bounds their sum.
+`SLOW`, `MOVES` and `SWAY` are fractions of `SPEEDS` that add up to it, the speed `SafeRobot` never lets a target
+exceed: no layer relies on it to be slowed down. Moves rarely overlap (a gesture and an expression, or identifying
+itself while one plays); when they do, `SafeRobot` bounds their sum.
 """
 
 import itertools
@@ -34,9 +34,8 @@ MIN_JERK_PEAK = 1.875  # a minimum jerk move's peak speed, over its average one
 class Gesture(StrEnum):
     """A movement of the head that means something on its own."""
 
-    TILT = "tilt"  # heard, at work on it: the head tilts to one side and back, the antennas lift
-    NOD = "nod"  # yes, or done: the head dips twice
-    SHAKE = "shake"  # no, or no answer: the head turns from side to side
+    NOD = "nod"  # yes: the head dips twice
+    SHAKE = "shake"  # no: the head turns from side to side
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,11 +120,18 @@ class Speeds:
 
 
 # P1: the fastest any target moves. The SDK's own quickest gesture turns the head 20° in 0.2 s (100°/s on average):
-# these stay under it.
+# these stay under it. The one place to raise them: every layer's share, and which recordings fit, follow.
 SPEEDS = Speeds()
-SLOW = Speeds(18.0, 10.0, 2.0)  # the stance, the attitude and the gaze, smoothed
-MOVES = Speeds(27.0, 12.0, 1.6)  # a gesture, an expression, identifying itself
-SWAY = Speeds(15.0, 8.0, 0.4)  # the head following the voice it plays
+
+
+def _share(angle: float, z: float, antenna: float) -> Speeds:
+    return Speeds(SPEEDS.angle_deg_s * angle, SPEEDS.z_mm_s * z, SPEEDS.antenna_rad_s * antenna)
+
+
+# Each layer's share of `SPEEDS`, as fractions: raising `SPEEDS` speeds them all up (and fits more recordings).
+SLOW = _share(0.3, 1 / 3, 0.5)  # the stance, the attitude and the gaze, smoothed
+MOVES = _share(0.45, 0.4, 0.4)  # a gesture, an expression, identifying itself
+SWAY = _share(0.25, 1 - 1 / 3 - 0.4, 0.1)  # the head following the voice it plays
 
 
 def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> Pose:
@@ -195,11 +201,12 @@ def sway(loudness: float, t: float) -> Pose:
 
 
 LOUDNESS_RATE = 3.0  # per second: from silence to full voice in a third of a second
-# Amplitudes such that amplitude x (2 pi f + LOUDNESS_RATE) stays under `SWAY`.
-_SWAY_PITCH = 0.9 * SWAY.angle_deg_s / (2 * math.pi * 1.1 + LOUDNESS_RATE)
-_SWAY_ROLL = 0.5 * SWAY.angle_deg_s / (2 * math.pi * 1.3 + LOUDNESS_RATE)
-_SWAY_YAW = 0.9 * SWAY.angle_deg_s / (2 * math.pi * 0.6 + LOUDNESS_RATE)
-_SWAY_Z = 0.9 * SWAY.z_mm_s / (2 * math.pi * 0.5 + LOUDNESS_RATE)
+# How far the voice sways the head (degrees, mm): a look, not a speed. Amplitude x (2 pi f + LOUDNESS_RATE) stays
+# under `SWAY` at the present `SPEEDS` (the tests check it), and further under it once they are raised.
+_SWAY_PITCH = 1.4
+_SWAY_ROLL = 0.7
+_SWAY_YAW = 2.0
+_SWAY_Z = 1.2
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,7 +260,6 @@ IDENTIFY = keyframes(*(Pose(antennas=(-0.25 * side, 0.25 * side)) for side in (1
 
 # Every gesture moves the antennas too: with the head's motors off (a glance after a long sleep), they alone show it.
 GESTURES: dict[Gesture, Clip] = {
-    Gesture.TILT: keyframes(Pose(roll=8, antennas=(-0.3, 0.3)), holds=[0.2]),
     Gesture.NOD: keyframes(*[Pose(pitch=6, antennas=(0.25, -0.25)), ZERO] * 2),
     Gesture.SHAKE: keyframes(*[Pose(yaw=5, antennas=(-0.2, -0.2)), Pose(yaw=-5, antennas=(0.2, 0.2))] * 2),
 }
@@ -327,7 +333,6 @@ def _sample(poses: Sequence[Pose], position: float) -> Pose:
 
 @dataclass(frozen=True, slots=True)
 class Vocabulary:
-    """The robot's moves and sounds: its expressions (Pollen's recordings where they fit), and its wake sound."""
+    """The robot's expressions: Pollen's recordings where they fit, with their sounds; drawn otherwise."""
 
     expressions: Mapping[Expression, Clip] = field(default_factory=lambda: EXPRESSIONS)
-    wake: Sound | None = None

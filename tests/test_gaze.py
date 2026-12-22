@@ -11,11 +11,11 @@ import random
 from collections.abc import AsyncIterator, Callable
 
 import pytest
-from nestor_satellite import Attention, Behavior, Use
+from nestor_satellite import Attention, Behavior, Expression, Use
 
 from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot, Vocabulary
 from nestor_reachy.gaze import FIND_S
-from nestor_reachy.pose import Sound
+from nestor_reachy.pose import EXPRESSIONS, Clip, Gesture, Pose, Sound, keyframes
 
 from .doubles import ANTENNAS_ONLY, RecordingRobot, heartbeat, until
 
@@ -243,18 +243,32 @@ async def test_a_quick_answer_spoken_after_a_glance_leaves_the_head_lying() -> N
         await animator.close()
 
 
-async def test_its_own_wake_sound_is_not_taken_for_the_person() -> None:
+async def test_its_own_sound_is_not_taken_for_the_person() -> None:
     robot = RecordingRobot()
     people = Room(robot)
-    people.voice = 0  # its speaker, while the wake sound plays
-    long_wake = Sound(b"\x00\x10" * 16000, 16000)  # 1 s
-    animator = await glancing(people, Vocabulary(wake=long_wake))
+    people.voice = 0  # its speaker, while the sound of an expression plays
+    laugh = Clip(keyframes(Pose(roll=5)).samples, Sound(b"\x00\x10" * 16000, 16000))  # 1 s
+    animator = await glancing(people, Vocabulary({**EXPRESSIONS, Expression.JOY: laugh}))
+    animator.expression(Expression.JOY, 1.0)
     beating = asyncio.create_task(heartbeat(animator))
     try:
         await asyncio.sleep(1.0)
         people.voice = 40  # then the person
         await until(lambda: people.listening is not None)
         assert people.listening is not None and abs(people.listening - 40) < 9
+    finally:
+        beating.cancel()
+        await animator.close()
+
+
+async def test_in_a_glance_the_assistants_move_shows_on_the_antennas_without_raising_the_head() -> None:
+    robot = RecordingRobot()
+    animator = await glancing(Room(robot))
+    beating = asyncio.create_task(heartbeat(animator))
+    try:
+        await until(lambda: ("torque", True, ANTENNAS_ONLY) in robot.events)
+        await asyncio.wait_for(animator.show(Gesture.NOD), 5)
+        assert ("torque", True) not in robot.events
     finally:
         beating.cancel()
         await animator.close()

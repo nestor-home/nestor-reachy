@@ -18,7 +18,7 @@ The head's senses come with the connection: the microphone array's direction of 
 it (`HeadCamera`, the robot's or the simulator's render) and the faces found in it by Pollen's YuNet detector
 (`HeadEyes`), on the device. A sense that gives nothing is left out, logged once: the satellite runs without it. So
 are Pollen's recorded emotions (`pollen-robotics/reachy-mini-emotions-library`, from the Hugging Face cache the
-daemon fills, else downloaded once) and the SDK's wake sound: the recordings that fit (`pose.fitted`) replace drawn
+daemon fills, else downloaded once): the recordings that fit (`pose.fitted`) replace drawn
 expressions.
 
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
@@ -479,7 +479,7 @@ def _eyes(head: HeadCamera, media: Any) -> Eyes | None:
 
 
 def _vocabulary() -> Vocabulary:
-    """Pollen's recorded emotions that fit (`RECORDED`), with their sounds, over the drawn ones; and the wake sound."""
+    """Pollen's recorded emotions that fit (`RECORDED`), with their sounds, over the drawn ones."""
     expressions = dict(EXPRESSIONS)
     try:
         from reachy_mini.motion.recorded_move import DEFAULT_EMOTIONS_DATASET, RecordedMoves
@@ -501,14 +501,7 @@ def _vocabulary() -> Vocabulary:
                 logger.info("the recorded emotion %s does not fit the motion limits: the drawn one stays", name)
             else:
                 expressions[expression] = clip
-    try:
-        from importlib.resources import files
-
-        wake = _sound(files("reachy_mini") / "assets" / "wake_up.wav")
-    except Exception as error:
-        logger.info("no wake sound (%s): the robot wakes silently", error)
-        wake = None
-    return Vocabulary(expressions, wake)
+    return Vocabulary(expressions)
 
 
 def _sound(path: Any) -> Sound | None:

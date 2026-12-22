@@ -5,12 +5,11 @@ when nothing (intent or audio) has been heard from it for `watchdog_s`, so a fro
 mid-gesture.
 
 How far it turns to people (`pose.Stance`) follows what occupies it (`Body.engaged`) and the attention of a wake
-(`Body.attention`). Woken, it glances: the head barely lifts, the antennas rise and it plays its wake sound; a quick
-request done, it nods and goes back to sleep as the core puts it to sleep. When the exchange goes on (a conversation),
-or anything else occupies it (a call, a person watching, a picture being taken, a tool running), the head comes up
-and follows the person. It shows what became of a turn without a word (`acknowledge`): heard and at work, it tilts
-its head and lifts its antennas (not over a gesture still under way: it may come again while the answer is slow); a
-quick action done, it nods; no answer, it shakes its head. While its voice plays, the head sways with its loudness
+(`Body.attention`). Woken, it glances, silently (a sound would cover a request said in the same breath): the antennas
+rise and the head barely lifts, through the first answer and the listening that follows. Without a second turn it goes
+back to sleep. When a second turn is answered (a conversation), or anything else occupies it (a call, a person
+watching, a picture being taken, a tool running), the head comes up and follows the person. What became of a turn
+(`acknowledge`) is the SDK's sounds alone: no gesture. While its voice plays, the head sways with its loudness
 (`played`, from the speaker).
 
 The assistant moves it too, through its tools (`tools.py`): `show` a gesture or an expression, which returns
@@ -23,7 +22,8 @@ the robot at once, and the move fails, as it does when another move takes its pl
 The motors follow the safety policy of `SafeRobot`: a soft start before the first gesture (P2), a soft stop when
 closed (P3), nothing more once halted (P4). Asleep or held at rest for `sleep_after_s`, it lies down and turns its
 motors off (P5). A glance then turns on the antennas alone: they rise at once, the head stays lying, and the 2 s or so
-of raising it are spent only when the conversation goes on (or anything else needs the head).
+of raising it are spent only when the conversation goes on (or anything else needs the head); without one, the
+antennas fold and lose their power again as soon as it sleeps, not `sleep_after_s` later.
 
 Awake to the conversation, with `ears` (the microphone array), it attends to the person who woke it (`gaze.py`): the
 head turns to them, then onto their face with `eyes`, never toward another voice; the array listens toward them
@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from nestor_satellite import Attention, Behavior, Body, Expression, Meaning, Use
+from nestor_satellite import Attention, Behavior, Body, Expression, Use
 
 from nestor_reachy.gaze import AHEAD, Ears, Eyes, Gaze
 from nestor_reachy.motion import Follower, Loudness
@@ -73,13 +73,11 @@ FOCUS_DEAD_ZONE_DEG = 8.0  # the array listens toward the person again once they
 type Shown = Gesture | Expression
 type Cue = Callable[[bytes, int], None]  # plays a short sound of its own (`Satellite.cue`)
 
-ACKNOWLEDGED = {Meaning.HEARD: Gesture.TILT, Meaning.DONE: Gesture.NOD, Meaning.FAILED: Gesture.SHAKE}
-
 
 @dataclass(slots=True)
 class _Move:
-    """A gesture or an expression, from `at`. A `held` one is the robot's own (asked by the assistant, or
-    an acknowledgement): it waits for the head to rise. The core's expressions go with its words: never held."""
+    """A gesture or an expression, from `at`. A `held` one is the robot's own (asked by the assistant): it waits for
+    the head to rise. The core's expressions go with its words: never held."""
 
     clip: Clip
     at: float
@@ -149,12 +147,6 @@ class Animator(Body):
         self._attention = attention
         if attention is Attention.GLANCE:  # a wake: the person who woke it is placed anew
             self._gaze.reset(self._clock())
-            self._play(self._vocabulary.wake)
-
-    def acknowledge(self, meaning: Meaning) -> None:
-        if meaning is Meaning.HEARD and self._gesturing(self._clock()):
-            return  # still at work: no tilt over a gesture already shown
-        self._begin(ACKNOWLEDGED[meaning], held=True)
 
     def identify(self) -> None:
         self._identify_at = self._clock()
@@ -186,21 +178,21 @@ class Animator(Body):
 
     @property
     def stance(self) -> Stance:
-        """How far it turns to people: up while a conversation or anything but the voice occupies it, a glance when
-        just woken, asleep otherwise."""
+        """How far it turns to people: up while a conversation (a second turn answered) or anything but the voice
+        occupies it, a glance from the wake until it sleeps, asleep otherwise."""
         if self._uses - {Use.VOICE} or (Use.VOICE in self._uses and self._attention is Attention.CONVERSATION):
             return FULL
         return GLANCE if Use.VOICE in self._uses else ASLEEP
 
     async def show(self, shown: Shown) -> None:
         """The assistant's own move: a gesture or an expression, from now; returns once it has been shown on
-        the robot (later when the head first has to rise). Raises `RuntimeError` when it is not shown to its end: the
-        motors are off (an emergency stop, a lost robot, the driver stopping), the link to the core is lost, or another
-        move took its place."""
+        the robot (later when the head first has to rise; on the antennas alone in a glance). Raises `RuntimeError`
+        when it is not shown to its end: the motors are off (an emergency stop, a lost robot, the driver stopping), the
+        link to the core is lost, or another move took its place."""
         move = self._begin(shown, held=True)
         self._showing += 1
         try:
-            while not self._robot.holding or self._clock() < move.end:
+            while not (self._robot.holding or self._robot.perked) or self._clock() < move.end:
                 if self.lost or self._closed or self._robot.halted:
                     raise RuntimeError("the robot's motors are off: it cannot move now")
                 if not self._linked:
@@ -256,7 +248,8 @@ class Animator(Body):
         return self._identify_at is not None and now - self._identify_at < IDENTIFY.duration
 
     def dormant(self) -> bool:
-        """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5)."""
+        """Unoccupied (or held at rest) for `sleep_after_s`, with nothing to show: time to lie down (P5). With the
+        antennas alone powered (a glance after a long sleep), at once: it simply goes back to sleep."""
         now = self._clock()
         idle = self.resting or (not self._uses and self._behavior is Behavior.IDLE)
         if not idle or self._identifying(now) or self._gesturing(now) or self._showing:
@@ -264,18 +257,19 @@ class Animator(Body):
             return False
         if self._dormant_since is None:
             self._dormant_since = now
-        return now - self._dormant_since >= self._sleep_after_s
+        return self._robot.perked or now - self._dormant_since >= self._sleep_after_s
 
     def _antennas_do(self) -> bool:
         """The antennas alone can show what it is asked: a glance, or identifying itself."""
         return self.stance is GLANCE or self._identifying(self._clock())
 
     def _needs_head(self) -> bool:
-        """The head must be up: more than a glance, a move the assistant asked, or the voice speaking to it asleep
-        (unless a glance already raised the antennas: the answer to a quick request ends as it began)."""
+        """The head must be up: a conversation, or asleep, a move the assistant asked or the voice speaking to it
+        (unless a glance already raised the antennas: the answer to a quick request ends as it began). In a glance the
+        antennas show the assistant's moves."""
         stance = self.stance
-        speaking_asleep = stance is ASLEEP and self._behavior is not Behavior.IDLE and not self._robot.perked
-        return stance is FULL or bool(self._showing) or speaking_asleep
+        asleep = stance is ASLEEP and (bool(self._showing) or self._behavior is not Behavior.IDLE)
+        return stance is FULL or (asleep and not self._robot.perked)
 
     async def start(self) -> None:
         self._loops.append(asyncio.create_task(self._animate(), name="reachy animation"))
