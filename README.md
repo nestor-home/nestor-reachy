@@ -33,7 +33,7 @@ room without sending a sound.
 | At rest | head lowered, antennas down and still |
 | Woken | a silent glance: the antennas rise, the head barely lifts, through the answer and the listening after it; the microphone already goes to Nestor |
 | No second turn | straight back to sleep; when its motors were off, the antennas fold and lose their power again at once |
-| A second turn answered | the head comes up and turns to the person who woke it (Nestor says when) |
+| The conversation goes on | the head comes up and turns to the person who woke it (Nestor says when) |
 | Anything else in use | head up: in a call, watched through its camera, taking a picture, or moving for the assistant |
 | Listening, thinking, speaking | as Nestor says; while its voice plays, the head sways with it |
 | Heard, at work on it; done; no answer | the SDK's short sounds, no gesture (`--no-heard-cue`: none while at work) |
@@ -61,10 +61,10 @@ still, and a target that jumps (one move replacing another, a late frame, the fi
 joined smoothly in 0.3 s, never sent as a jump. Joy, excited, thoughtful and sigh play Pollen's
 recorded emotions
 ([reachy-mini-emotions-library](https://huggingface.co/datasets/pollen-robotics/reachy-mini-emotions-library),
-from the cache the daemon fills, else downloaded once) as recorded, at their own speed and size, with
+only those four, from the cache the daemon fills, else downloaded once in the background) as recorded, at their own speed and size, with
 their sounds: a light laugh, excitement for good news, looking up for an idea, a resigned "OK". Only
-the body's turn in them is left out, as the body never turns. Without the library, and for whisper
-and ahem, which no recording matches, the drawn moves play. A move's sound never plays over the voice.
+the body's turn in them is left out, as the body never turns. Until they are loaded, without the library,
+and for whisper and ahem, which no recording matches, the drawn moves play. A move's sound never plays over the voice.
 
 ## Attending to the person
 
@@ -72,11 +72,12 @@ Woken, the robot places the person who woke it by the direction of arrival of it
 (the word was just said, the request follows): within two seconds of the wake, or nobody is followed.
 From then on, only that person: a voice close to them moves them (they walk), another voice elsewhere
 (a television, someone else) turns nothing. The array listens toward them with its two fixed beams,
-speech-gated, until it sleeps, then listens all around again. Once the exchange goes on, the head turns
-to them, then onto their face when it has a camera (`--camera`). The faces are found on the robot
+speech-gated, until it sleeps, then listens all around again. Once the conversation goes on, the head turns
+to them, then onto their face when it has a camera (`--camera`), which looks for faces only while the
+head's motors are on. The faces are found on the robot
 (Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for this. The
-head turns up to 45° to either side (the body never turns). While it speaks, it does
-not follow voices (its own comes from its speaker). Asleep, it reads nothing and looks ahead. Without
+head turns up to 45° to either side (the body never turns). While its speaker plays (its voice, a
+sound of its own), it does not follow voices. Asleep, it reads nothing and looks ahead. Without
 the array (the simulator, or the driver on another machine than the robot's USB), the head keeps its
 usual attitudes.
 
@@ -135,14 +136,13 @@ Safety lives on the device:
   kinematics and the motors' ranges (a pose out of reach is brought back to the farthest one on the
   way: the daemon would only log it and leave the head where it was); it is never sent as a jump nor
   faster than the motors can move;
-- started, the motors turn on and the head goes to rest from wherever it is, in 2 s or longer when the
-  way is long, without turning the body; stopped (Ctrl-C, SIGTERM, a crash, a lost connection), it lies
+- started, the motors turn on and the head goes to rest from wherever it is, in 2 s, without turning the body; stopped (Ctrl-C, SIGTERM, a crash, a lost connection), it lies
   down on the body the same way, then the motors turn off, even when lying down
   failed; a second Ctrl-C or SIGTERM turns them off at once;
 - the head returns to rest when the link to the core drops or nothing is heard from it for two seconds;
 - asleep for `--sleep-after` minutes (5 by default), it lies down and turns its motors off; woken,
   the antennas' motors alone turn on and the antennas rise at once, the head left lying; the head's
-  turn on and it rises (about 3 s) only when the exchange goes on or something else needs it; otherwise
+  turn on and it rises (about 3 s) only when the conversation goes on or something else needs it; otherwise
   the antennas fold and turn off again as soon as it sleeps.
 
 `nestor-reachy stop` (or SIGQUIT to the driver) is the emergency stop: the motors turn off at once,

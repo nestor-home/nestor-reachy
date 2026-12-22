@@ -1,12 +1,11 @@
 import itertools
 import math
-import struct
 
 from nestor_reachy import Pose
 from nestor_reachy.motion import HEARD_AFTER_S, JOIN_S, Follower, Joiner, Loudness
 from nestor_reachy.pose import CEILING, FOLLOW_PACE, LOUDNESS_RATE
 
-from .doubles import peak_speeds, within
+from .doubles import peak_speeds, tone, within
 
 DT = 1 / 30
 
@@ -45,16 +44,11 @@ def test_a_target_that_jumps_is_joined_smoothly_and_never_sent_as_a_jump() -> No
     assert sent[-1] == Pose(pitch=-10, yaw=8), "then on the target"
 
 
-def pcm(level: float, seconds: float, rate: int = 16000) -> bytes:
-    n = int(seconds * rate)
-    return struct.pack(f"<{n}h", *(int(level * 32767 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n)))
-
-
 def test_the_voices_loudness_is_followed_as_heard_never_faster_than_its_rate() -> None:
     loudness = Loudness()
     assert loudness.at(0.0) == 0.0
-    loudness.played(pcm(0.5, 0.6), 16000, 0.0)
-    loudness.played(pcm(0.5, 0.6), 16000, 0.0)  # written at once, heard one after the other
+    loudness.played(tone(0.5, 0.6), 16000, 0.0)
+    loudness.played(tone(0.5, 0.6), 16000, 0.0)  # written at once, heard one after the other
     assert loudness.at(HEARD_AFTER_S - 0.01) == 0.0, "not heard yet"
     levels = [loudness.at(HEARD_AFTER_S + i * DT) for i in range(1, 40)]
     assert all(abs(b - a) <= LOUDNESS_RATE * DT + 1e-9 for a, b in itertools.pairwise(levels))
@@ -65,7 +59,7 @@ def test_the_voices_loudness_is_followed_as_heard_never_faster_than_its_rate() -
 def test_silence_and_a_whisper_barely_move_it() -> None:
     loudness = Loudness()
     loudness.played(bytes(3200), 16000, 0.0)
-    loudness.played(pcm(0.001, 0.2), 16000, 0.0)
+    loudness.played(tone(0.001, 0.2), 16000, 0.0)
     assert max(loudness.at(i * DT) for i in range(20)) == 0.0
 
 

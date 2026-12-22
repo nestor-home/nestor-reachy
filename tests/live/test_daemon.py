@@ -13,14 +13,15 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from nestor_satellite import Attention, Behavior, Expression, Use
+from nestor_satellite import Behavior, Expression, Use
 
 from nestor_reachy import CEILING, REST, Animator, Pose, SafeRobot, connect
 from nestor_reachy.motion import JOIN_S
-from nestor_reachy.pose import ASLEEP, EXPRESSIONS, FULL, MIN_JERK_PEAK, SLEEP, base
+from nestor_reachy.pose import ASLEEP, EXPRESSIONS, FULL, SLEEP, base
 from nestor_reachy.robot import SOFT_S
 
 pytestmark = pytest.mark.live
+MIN_JERK_PEAK = 1.875  # a minimum jerk move's peak speed, over its average one
 
 
 @pytest.fixture
@@ -158,13 +159,12 @@ async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_
         tilt, height, _ = await read(mini)
         assert tilt > 20 and height < -20, "lying on the body"
 
-        animator.attention(Attention.GLANCE)
         animator.engaged(frozenset({Use.VOICE}))
         await sample(mini, 1.0, animator)
         tilt, _, spread = await read(mini)
         assert tilt > 20 and spread < 2, "a glance: the antennas up within a second, the head still lying"
 
-        animator.attention(Attention.CONVERSATION)
+        animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
         await sample(mini, 5.0, animator)
         tilt, _, spread = await read(mini)
         assert tilt < 8 and spread > 0.8, "the conversation goes on: up again"

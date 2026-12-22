@@ -3,16 +3,15 @@
 import asyncio
 import itertools
 
-from nestor_satellite import Attention, Behavior, Expression, Use
+from nestor_satellite import Behavior, Expression, Use
 
-from nestor_reachy import CEILING, REST, Animator, Limits, Pose, SafeRobot, Speeds
+from nestor_reachy import CEILING, LIMITS, REST, Animator, Pose, SafeRobot
 from nestor_reachy.pose import (
     ASLEEP,
     EXPRESSIONS,
     FULL,
     GLANCE,
     IDENTIFY,
-    MIN_JERK_PEAK,
     RATE_HZ,
     SLEEP,
     base,
@@ -23,19 +22,18 @@ from nestor_reachy.robot import SOFT_S
 from .doubles import ANTENNAS_ONLY, Clock, RecordingRobot, laid_down, linked, run_for, spread, until
 
 FRAME = 1 / RATE_HZ
-FAST = Speeds(1e9, 1e9, 1e9)
 
 
 async def test_every_target_is_clamped_whatever_computed_it() -> None:
     clock, motors = Clock(), RecordingRobot()
-    limits = Limits(tilt_deg=15, yaw_deg=15, shift_mm=5, z_mm=(-5, 5), antenna_raised_rad=2, antenna_hanging_rad=0.5)
-    robot = SafeRobot(motors, limits, FAST, clock=clock)
+    robot = SafeRobot(motors, clock=clock)
     await robot.start()
     for _ in range(30):
         clock.now += FRAME
-        await robot.set_target(Pose(roll=40, z=-9, antennas=(1.0, -1.0)))
-    assert all(p == p.clamped(limits) for p in motors.targets)
-    assert motors.targets[-1] == Pose(roll=15, z=-5, antennas=(0.5, -0.5))
+        await robot.set_target(Pose(roll=90, z=-90, antennas=(2.0, -2.0), x=90))
+    assert all(p == p.clamped() for p in motors.targets)
+    hanging = LIMITS.antenna_hanging_rad
+    assert motors.targets[-1] == Pose(roll=LIMITS.tilt_deg, z=LIMITS.z_mm[0], antennas=(hanging, -hanging), x=30)
 
 
 async def test_a_pose_the_head_cannot_reach_as_a_whole_is_brought_back_within_reach() -> None:
@@ -172,7 +170,6 @@ async def test_asleep_for_a_while_it_lies_down_unpowered_and_a_glance_lifts_its_
     await asyncio.sleep(0.1)
     assert len(motors.targets) == sent, "lying down, nothing is sent"
 
-    animator.attention(Attention.GLANCE)
     animator.engaged(frozenset({Use.VOICE}))
     lain = len(motors.events)
 
@@ -192,7 +189,6 @@ async def test_once_the_conversation_goes_on_the_head_rises_softly_from_where_it
     clock = Clock()
     motors = RecordingRobot(clock=clock)
     animator = await lain_down(clock, motors)
-    animator.attention(Attention.GLANCE)
     animator.engaged(frozenset({Use.VOICE}))
 
     def frame() -> None:
@@ -200,7 +196,7 @@ async def test_once_the_conversation_goes_on_the_head_rises_softly_from_where_it
         animator.heartbeat()
 
     await until(lambda: ("torque", True, ANTENNAS_ONLY) in motors.events, each=frame)
-    animator.attention(Attention.CONVERSATION)
+    animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
     await until(lambda: motors.at.pitch < 0, each=frame)
     await animator.close()
     assert ("goto", REST, SOFT_S) in motors.events, "the head rises as in P2, then up"
@@ -209,7 +205,6 @@ async def test_once_the_conversation_goes_on_the_head_rises_softly_from_where_it
 async def test_without_a_second_turn_the_antennas_fold_and_lose_their_power_as_it_sleeps_again() -> None:
     clock, motors = Clock(), RecordingRobot()
     animator = await lain_down(clock, motors)
-    animator.attention(Attention.GLANCE)
     animator.engaged(frozenset({Use.VOICE}))
 
     def frame() -> None:
@@ -306,7 +301,7 @@ async def test_the_robot_is_animated_at_30_hz() -> None:
 
 async def test_losing_the_robot_does_not_break_anything() -> None:
     robot = RecordingRobot()
-    robot.breaks.add("present")  # gone from the first call
+    robot.breaks.add("torque")  # gone from the first call
     animator = Animator(SafeRobot(robot))
     await animator.start()
     await until(lambda: animator.lost)
@@ -374,32 +369,14 @@ async def test_a_lie_down_that_fails_still_turns_the_motors_off() -> None:
     assert motors.events[-1] == ("torque", False) and motors.closed
 
 
-async def test_the_head_rises_softly_from_where_a_hand_left_it_and_more_slowly_when_the_way_is_long() -> None:
+async def test_the_head_rises_softly_from_where_a_hand_left_it_then_lies_down_softly() -> None:
     motors = RecordingRobot()
     motors.at = Pose(roll=-30, pitch=30, yaw=60, z=-40, antennas=(-3.0, 3.0))  # by hand, motors off
-    await SafeRobot(motors).start()
-    [(_, pose, duration)] = [e for e in motors.events if e[0] == "goto"]
-    assert pose == REST and duration == SOFT_S
-    slow = Speeds(30, 10, 2)
-    motors.events.clear()
-    await SafeRobot(motors, ceiling=slow).start()
-    [(_, _, duration)] = [e for e in motors.events if e[0] == "goto"]
-    assert duration >= MIN_JERK_PEAK * travel_s(REST, REST, slow) and duration >= SOFT_S
-
-
-async def test_the_head_lies_down_softly() -> None:
-    motors = RecordingRobot()
     robot = SafeRobot(motors)
     await robot.start()
     await robot.close()
-    [(_, duration)] = [e for e in motors.events if e[0] == "lie down"]
-    assert duration == SOFT_S, "no faster than in 2 s"
-    motors = RecordingRobot()
-    robot = SafeRobot(motors, ceiling=Speeds(30, 10, 2))
-    await robot.start()
-    await robot.close()
-    [(_, duration)] = [e for e in motors.events if e[0] == "lie down"]
-    assert duration >= MIN_JERK_PEAK * travel_s(REST, SLEEP, Speeds(30, 10, 2)) > SOFT_S, "longer when it must be"
+    moves = [e for e in motors.events if e[0] in ("goto", "lie down")]
+    assert moves == [("goto", REST, SOFT_S), ("lie down", SOFT_S)]
 
 
 async def test_a_robot_lost_on_the_way_lies_down_with_its_motors_off() -> None:

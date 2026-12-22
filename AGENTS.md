@@ -25,11 +25,11 @@ src/nestor_reachy/
 │                 jerk, Pollen's recordings as recorded), limits, paces and the motors' ceiling
 ├── motion.py     the slow layer's follower (paced, bounded acceleration), the joiner of jumps, the voice's loudness
 ├── gaze.py       Ears and Eyes ports, Gaze: the person who woke it, by voice then face, dead zones (pure)
-├── animator.py   the satellite's Body: latest intents, attention and what engages it, identify, the
+├── animator.py   the satellite's Body: latest intents and what engages it (its stance), identify, the
 │                 assistant's moves (`show`), 30 Hz loop, watchdog → rest, senses and beams only while awake
 ├── tools.py      the assistant's one tool (device.tools): emote (yes, no, an expression), through `show`
 ├── robot.py      Robot port, SafeRobot (the motor policy, P1 to P5, antennas alone), the Reachy Mini adapter, the
-│                 head's senses (ArrayEars and its beams, HeadCamera, HeadEyes), the vocabulary, connect → Reachy, stop
+│                 head's senses (ArrayEars and its beams, HeadCamera, HeadEyes), Pollen's recordings, connect → Reachy, stop
 ├── driver.py     ReachySatellite: manifest (nestor.satellite/1) + SDK Satellite (with the head camera, its speaker
 │                 telling the animator what it plays, the animator's sounds as cues) + animator
 └── cli.py        nestor-reachy run (pairing, own wake word before pairing, enter-to-talk, camera, emergency stop,
@@ -39,7 +39,7 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
 
 ## Safety rules
 
-1. **Every target goes through `SafeRobot`**, which clamps it to `Limits` (the robot's range, each value with its
+1. **Every target goes through `SafeRobot`**, which clamps it to `LIMITS` (the robot's range, each value with its
    source), brings it back within the head's reach as a whole (`Robot.reaches`: the SDK's kinematics and the
    motors' ranges), joins it when it jumps and never sends it faster than `CEILING` (what the motors can do),
    whatever computed it. `SafeRobot` holds the
@@ -63,7 +63,7 @@ tests/            pose, gaze and safety units, conformance with the robot mocked
    link yet).
 8. **No layer relies on `SafeRobot` to join or slow it.** Speed is not capped by us: the slow layer, the moves and
    the voice's sway are paced for how they look (`FOLLOW_PACE`, `GESTURE_PACE`), and together, frame after
-   frame, never jump nor pass `CEILING`. A recording plays as recorded, or not at all when beyond `Limits`.
+   frame, never jump nor pass `CEILING`. A recording plays as recorded, or not at all when beyond `LIMITS`.
 
 ## Code conventions
 

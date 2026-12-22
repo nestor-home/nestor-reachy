@@ -26,6 +26,7 @@ from nestor_satellite import (
 )
 
 from nestor_reachy import Reachy, ReachySatellite, SafeRobot, cli
+from nestor_reachy.pose import EXPRESSIONS
 
 from .doubles import RecordingRobot, laid_down, until
 
@@ -63,7 +64,7 @@ def body(
 
     async def connect(url: str, *, camera: bool = False) -> Reachy | None:
         asked.append((url, camera))
-        return None if robot is None else Reachy(SafeRobot(robot), camera=given if camera else None)
+        return None if robot is None else Reachy(SafeRobot(robot), given if camera else None, None, None, EXPRESSIONS)
 
     given = camera
 

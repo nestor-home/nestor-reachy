@@ -5,8 +5,8 @@ capabilities follow from the microphone and the speaker it is given; it has no s
 goes to the core only once woken, by the household's word that the core gives and its `wake` engines hear on the
 device (its own `wake_word` until then), or by `satellite.wake()`; its `vad` tells the core when people speak in the
 room while it sleeps, without sending a sound. The body shows how far it turns to people: head lowered at rest; woken,
-a silent glance (antennas up, the head barely lifted), then back to sleep without a second turn; the head up once a
-second turn is answered or anything else occupies it (a call, a person watching, a picture, a tool). What became of a
+a silent glance (antennas up, the head barely lifted), then back to sleep without a second turn; the head up once the
+conversation goes on or anything else occupies it (a call, a person watching, a picture, a tool). What became of a
 turn is a sound: its speaker plays the SDK's short sound for each of `cues`. While its voice plays, the head sways
 with it (the speaker tells the body what it plays). With a body, the assistant can move it in the conversations that
 go through it (`device.tools`: `emote`, a yes, a no or an emotion).
@@ -35,6 +35,7 @@ from nestor_satellite import (
     Camera,
     Capability,
     Device,
+    Expression,
     Manifest,
     Meaning,
     Satellite,
@@ -48,7 +49,7 @@ from nestor_satellite import (
 
 from nestor_reachy.animator import Animator
 from nestor_reachy.gaze import Ears, Eyes
-from nestor_reachy.pose import Vocabulary
+from nestor_reachy.pose import EXPRESSIONS, Clip
 from nestor_reachy.robot import SafeRobot
 from nestor_reachy.tools import body_tools
 
@@ -76,7 +77,7 @@ class ReachySatellite:
         camera: Camera | None = None,
         ears: Ears | None = None,
         eyes: Eyes | None = None,
-        vocabulary: Vocabulary | None = None,
+        expressions: Mapping[Expression, Clip] = EXPRESSIONS,
         tokens: TokenStore | Path | str,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
@@ -95,11 +96,11 @@ class ReachySatellite:
         """`core` may be `None` when a pairing URI says where it is; `enrollment` is a pairing URI or an
         enrollment code (by default `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ`). Asleep for
         `sleep_after_s`, the robot lies down and turns its motors off. `ears` and `eyes` turn the head: without a
-        robot, they are not read. `vocabulary`: its expressions. `cues`: the acknowledgements its speaker
+        robot, they are not read. `expressions`: its moves for each. `cues`: the acknowledgements its speaker
         plays a sound for (all by default)."""
         self._robot = robot
         self.animator = (
-            Animator(robot, sleep_after_s=sleep_after_s, ears=ears, eyes=eyes, vocabulary=vocabulary,
+            Animator(robot, sleep_after_s=sleep_after_s, ears=ears, eyes=eyes, expressions=expressions,
                      cue=lambda pcm, rate: self.satellite.cue(pcm, rate))
             if robot is not None else None
         )  # fmt: skip

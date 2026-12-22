@@ -7,10 +7,9 @@
   move replacing another, a frame late) is joined in minimum jerk (`motion.Joiner`), and nothing moves faster than
   `CEILING`, what the motors can do.
 - P2. Started, the motors are turned on (the SDK pins their targets to the present pose first), then the head goes
-  from where it is to rest in minimum jerk, in 2 s or longer when the way is long, wherever a hand left it. The body
-  is never turned.
-- P3. Closed (end of the program, a stop signal, a caught crash), the head lies down in the SDK's sleep pose in 2 s
-  or longer when the way is long, as in P2, then the motors are turned off, even when lying down failed: the robot is
+  from where it is to rest in minimum jerk in `SOFT_S`, wherever a hand left it. The body is never turned.
+- P3. Closed (end of the program, a stop signal, a caught crash), the head lies down in the SDK's sleep pose in
+  `SOFT_S`, as in P2, then the motors are turned off, even when lying down failed: the robot is
   limp and can be handled. The daemon turns the motors on when it starts: until they are off, they may be on.
 - P4. `halt` turns the motors off at once, with no motion; nothing turns them on again until the program restarts,
   not even a command that was in flight when it came.
@@ -22,22 +21,24 @@ The head's senses come with the connection: the microphone array's direction of 
 (`ArrayEars`, whenever the array answers on this machine's USB), and with `camera`, the camera as the daemon serves
 it (`HeadCamera`, the robot's or the simulator's render) and the faces found in it by Pollen's YuNet detector
 (`HeadEyes`), on the device. A sense that gives nothing is left out, logged once: the satellite runs without it. So
-are Pollen's recorded emotions (`pollen-robotics/reachy-mini-emotions-library`, from the Hugging Face cache the
-daemon fills, else downloaded once): the ones chosen (`RECORDED`) play as recorded when within `Limits`
-(`pose.recorded`), in place of drawn expressions.
+are Pollen's recorded emotions (`pollen-robotics/reachy-mini-emotions-library`): the ones chosen (`RECORDED`), alone,
+from the Hugging Face cache the daemon fills, else downloaded once, in the background (the satellite does not wait for
+them), then play as recorded when within `LIMITS` (`pose.recorded`), in place of drawn expressions.
 
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
 """
 
 import asyncio
 import contextlib
+import json
 import logging
 import math
 import threading
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -47,33 +48,17 @@ from nestor_satellite import Camera, Expression, Frame, PixelFormat
 
 from nestor_reachy.gaze import Ears, Eyes
 from nestor_reachy.motion import Joiner
-from nestor_reachy.pose import (
-    CEILING,
-    EXPRESSIONS,
-    LIMITS,
-    MIN_JERK_PEAK,
-    REST,
-    SLEEP,
-    Limits,
-    Pose,
-    Sound,
-    Speeds,
-    Vocabulary,
-    lerp,
-    recorded,
-    travel_s,
-)
+from nestor_reachy.pose import CLIP_HZ, EXPRESSIONS, REST, Clip, Pose, Sound, lerp, recorded
 
 logger = logging.getLogger(__name__)
 
 DAEMON = "http://127.0.0.1:8000"
 ANTENNA_MOTORS = ("right_antenna", "left_antenna")  # the SDK's names for them
-SOFT_S = 2.0  # P2, P3: the shortest time the head takes to rise to rest or to lie down
+SOFT_S = 2.0  # P2, P3: the time the head takes to rise to rest or to lie down
 STALL_S = 0.1  # P1: a frame later than this is a jump, joined
 REACH_STEPS = 6  # P1: a pose out of reach is brought back to within 1/64 of the way to it
 FRAME_WAIT_S = 3.0  # the camera gives an image within this, or it gives none
 DETECT_WIDTH = 320  # faces are looked for in an image about this wide (the detector's cost grows with it)
-RECORDED_HZ = 50  # a recorded emotion is read this many times a second
 # Pollen's recorded emotions played for an expression, one where one truly matches (none whispers or clears its
 # throat: those stay drawn). Each plays its head and antennas as recorded; the body's yaw (up to 9° in these) is left
 # out, as the body never turns.
@@ -120,26 +105,18 @@ class Robot(ABC):
 
 
 class SafeRobot:
-    """Whatever computed the pose, the motors never get a target beyond `limits`, a jump, nor one faster than
-    `ceiling`.
+    """Whatever computed the pose, the motors never get a target beyond `LIMITS` or out of reach, a jump, nor one
+    faster than `CEILING`.
 
     Every command goes through `_command`, one at a time and in order: it is carried out to the end even when its
     caller is cancelled (a motion half sent would leave the motors on), and once halted none is sent; one that was in
     flight when the halt came is followed by the motors off again."""
 
-    def __init__(
-        self,
-        robot: Robot,
-        limits: Limits = LIMITS,
-        ceiling: Speeds = CEILING,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._robot, self._limits, self._ceiling, self._clock = robot, limits, ceiling, clock
-        self._at: Pose | None = None  # the last target, while the motors hold it
-        self._joiner = Joiner(REST, ceiling)
+    def __init__(self, robot: Robot, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._robot, self._clock = robot, clock
+        self._joiner: Joiner | None = None  # what was last sent, while the motors hold it
         self._reached = REST  # the last target within reach
-        self._head = False  # the head's motors hold `_at` too, not only the antennas'
+        self._head = False  # the head's motors hold the targets too, not only the antennas'
         self._sent_at = 0.0
         self._powered = True  # the motors may be on: not yet turned off (the daemon turns them on when it starts)
         self._turn = asyncio.Lock()  # one command at a time, in the order asked
@@ -150,49 +127,45 @@ class SafeRobot:
     @property
     def holding(self) -> bool:
         """The motors are on and hold the last target, the head's included: the next one is sent at once."""
-        return self._at is not None and self._head
+        return self._joiner is not None and self._head
 
     @property
     def perked(self) -> bool:
         """The antennas alone are on (`perk`): they follow the targets, the head lies where it is."""
-        return self._at is not None and not self._head
+        return self._joiner is not None and not self._head
 
     async def start(self) -> None:
         """P2: the motors on, then the head from where it is to rest, softly."""
         self._powered = True  # from the moment it is asked: a soft stop then turns them off, whatever came next
-        present = await self._command(self._robot.present)
-        if present is None:  # halted
-            return
         await self._command(lambda: self._robot.torque(True))
-        await self._command(lambda: self._robot.goto(REST, self._soft_s(present, REST)))
-        if not self.halted:
-            self._at, self._head, self._sent_at, self._reached = REST, True, self._clock(), REST
-            self._joiner = Joiner(REST, self._ceiling)
+        await self._command(lambda: self._robot.goto(REST, SOFT_S))
+        self._hold(REST, head=True)
 
     async def perk(self) -> None:
         """P5: the antennas' motors on, the head's left off where it lies; quick, as nothing heavy moves."""
         self._powered = True
         present = await self._command(self._robot.present)
-        if present is None:
-            return
         await self._command(lambda: self._robot.torque(True, head=False))
+        if present is not None:
+            self._hold(present, head=False)
+
+    def _hold(self, at: Pose, *, head: bool) -> None:
         if not self.halted:
-            self._at, self._head, self._sent_at = present, False, self._clock()
-            self._joiner = Joiner(present, self._ceiling)
+            self._joiner, self._head, self._sent_at, self._reached = Joiner(at), head, self._clock(), at
 
     async def set_target(self, pose: Pose) -> None:
         """P1; nothing is sent until `start` has raised the head (P2, P5), the antennas' alone once `perk`ed."""
-        if self._at is None:
+        joiner = self._joiner
+        if joiner is None:
             return
-        now = self._clock()
-        wanted = pose.clamped(self._limits)
-        wanted = self._within_reach(wanted) if self._head else replace(self._at, antennas=wanted.antennas)
-        step = self._joiner.step(wanted, min(now - self._sent_at, STALL_S))
-        if step != self._at:
+        now, sent = self._clock(), joiner.sent
+        wanted = pose.clamped()
+        wanted = self._within_reach(wanted) if self._head else replace(sent, antennas=wanted.antennas)
+        step = joiner.step(wanted, min(now - self._sent_at, STALL_S))
+        self._sent_at = now
+        if step != sent:
             head = self._head
             await self._command(lambda: self._robot.set_target(step, head=head))
-        if not self.halted:
-            self._at, self._sent_at = step, now
 
     def _within_reach(self, wanted: Pose) -> Pose:
         """`wanted`, or the farthest pose within reach on the way to it from the last one within reach."""
@@ -207,14 +180,12 @@ class SafeRobot:
 
     async def rest(self) -> None:
         """P3, P5: the head (or the antennas alone, `perk`ed) lies down softly, then the motors are off."""
-        head = self._head or self._at is None
-        self._at, self._head = None, False
+        head = self._head or self._joiner is None
+        self._joiner, self._head = None, False
         if not self._powered:
             return
         try:
-            present = await self._command(self._robot.present)
-            if present is not None:
-                await self._command(lambda: self._robot.lie_down(self._soft_s(present, SLEEP), head=head))
+            await self._command(lambda: self._robot.lie_down(SOFT_S, head=head))
         finally:  # lying down failed or not, the motors go off
             await self._command(lambda: self._robot.torque(False))
             if not self.halted:
@@ -223,7 +194,7 @@ class SafeRobot:
     def halt(self) -> None:
         """P4: the motors off now, without a motion, for good. Latched at once: nothing is sent after this call."""
         if not self.halted:
-            self.halted, self._at = True, None
+            self.halted, self._joiner = True, None
             self._halting = asyncio.ensure_future(self._robot.torque(False))
 
     async def close(self) -> None:
@@ -233,10 +204,6 @@ class SafeRobot:
         if self._halting is not None:
             await asyncio.gather(self._halting, return_exceptions=True)
         await self._robot.close()
-
-    def _soft_s(self, start: Pose, end: Pose) -> float:
-        """A minimum jerk move from `start` to `end` in `SOFT_S` or longer: its peak speed stays under `ceiling`."""
-        return max(SOFT_S, MIN_JERK_PEAK * travel_s(start, end, self._ceiling))
 
     async def _command[T](self, send: Callable[[], Awaitable[T]]) -> T | None:
         """Send one command after those asked before, to its end; what it returned, or `None` once halted."""
@@ -334,13 +301,14 @@ def _head(pose: Pose) -> Any:
 
 @dataclass(frozen=True, slots=True)
 class Reachy:
-    """A connected Reachy Mini: its motors, and those of its head's senses that answer."""
+    """A connected Reachy Mini: its motors, those of its head's senses that answer, and its expressions (drawn, each
+    replaced by Pollen's recording once it is loaded)."""
 
     robot: SafeRobot
-    camera: Camera | None = None  # for the satellite: filmed only in the sessions Nestor opens
-    ears: Ears | None = None
-    eyes: Eyes | None = None
-    vocabulary: Vocabulary = field(default_factory=Vocabulary)
+    camera: Camera | None  # for the satellite: filmed only in the sessions Nestor opens
+    ears: Ears | None
+    eyes: Eyes | None
+    expressions: Mapping[Expression, Clip]
 
 
 class ArrayEars(Ears):
@@ -358,6 +326,8 @@ class ArrayEars(Ears):
         self._usb = threading.Lock()
         self._failed = False
         self._unsteered = False
+        self._set = False  # the beams' elevation and gating are written (they stay until the array restarts)
+        self._on = False
 
     async def voice(self) -> float | None:
         try:
@@ -372,19 +342,24 @@ class ArrayEars(Ears):
         return 90.0 - math.degrees(reading[0])
 
     async def focus(self, direction: float) -> None:
-        azimuth = math.radians(90.0 - direction)
-        spread = math.radians(BEAM_SPREAD_DEG)
-        await self._write(("AEC_FIXEDBEAMSAZIMUTH_VALUES", [azimuth - spread, azimuth + spread]),
-                          ("AEC_FIXEDBEAMSELEVATION_VALUES", [0.0, 0.0]), ("AEC_FIXEDBEAMSGATING", [1]),
-                          ("AEC_FIXEDBEAMSONOFF", [1]))  # fmt: skip
+        """Only what changed is written: the azimuths, the rest once (and the beams on again after `unfocus`)."""
+        azimuth, spread = math.radians(90.0 - direction), math.radians(BEAM_SPREAD_DEG)
+        parameters = [("AEC_FIXEDBEAMSAZIMUTH_VALUES", [azimuth - spread, azimuth + spread])]
+        if not self._set:
+            parameters += [("AEC_FIXEDBEAMSELEVATION_VALUES", [0.0, 0.0]), ("AEC_FIXEDBEAMSGATING", [1.0])]
+        if not self._on:
+            parameters.append(("AEC_FIXEDBEAMSONOFF", [1.0]))
+        if await self._write(*parameters):
+            self._set = self._on = True
 
     async def unfocus(self) -> None:
-        await self._write(("AEC_FIXEDBEAMSONOFF", [0]))
+        if await self._write(("AEC_FIXEDBEAMSONOFF", [0.0])):
+            self._on = False
 
     async def close(self) -> None:
         await asyncio.to_thread(self._locked, self._doa.close)
 
-    async def _write(self, *parameters: tuple[str, list[float]]) -> None:
+    async def _write(self, *parameters: tuple[str, list[float]]) -> bool:
         def write() -> None:
             for name, values in parameters:
                 self._doa.respeaker.write(name, values)
@@ -395,6 +370,8 @@ class ArrayEars(Ears):
             if not self._unsteered:
                 self._unsteered = True
                 logger.warning("the microphone array's beams cannot be steered (%s): it listens all around", error)
+            return False
+        return True
 
     def _locked[T](self, call: Callable[[], T]) -> T:
         with self._usb:
@@ -492,15 +469,15 @@ async def connect(url: str = DAEMON, *, camera: bool = False) -> Reachy | None:
     except Exception as error:
         logger.warning("could not connect to the Reachy Mini (%s): running without a body", error)
         return None
-    robot = SafeRobot(ReachyMiniRobot(mini))
-    ears, vocabulary = await asyncio.gather(asyncio.to_thread(_ears), asyncio.to_thread(_vocabulary))
-    if not camera:
-        return Reachy(robot, ears=ears, vocabulary=vocabulary)
-    head = HeadCamera(mini.media)
-    if await head.image() is None:
+    expressions = dict(EXPRESSIONS)
+    threading.Thread(target=_recorded, args=(expressions,), name="reachy emotions", daemon=True).start()
+    ears, eyes, head = await asyncio.to_thread(_ears), None, HeadCamera(mini.media) if camera else None
+    if head is not None and await head.image() is None:
         logger.warning("the Reachy Mini camera gives no image: running without a camera")
-        return Reachy(robot, ears=ears, vocabulary=vocabulary)
-    return Reachy(robot, head, ears, await asyncio.to_thread(_eyes, head, mini.media), vocabulary)
+        head = None
+    if head is not None:
+        eyes = await asyncio.to_thread(_eyes, head, mini.media)
+    return Reachy(SafeRobot(ReachyMiniRobot(mini)), head, ears, eyes, expressions)
 
 
 def _ears() -> Ears | None:
@@ -530,30 +507,40 @@ def _eyes(head: HeadCamera, media: Any) -> Eyes | None:
     return HeadEyes(head, detector, lambda: media.camera.K if media.camera is not None else None)
 
 
-def _vocabulary() -> Vocabulary:
-    """Pollen's recorded emotions that fit (`RECORDED`), with their sounds, over the drawn ones."""
-    expressions = dict(EXPRESSIONS)
+def _recorded(expressions: dict[Expression, Clip]) -> None:
+    """Pollen's recordings chosen (`RECORDED`) in `expressions`, over the drawn ones, as each is read: only their files
+    (a move and its sound), from the cache, else downloaded. Without them, the drawn ones stay."""
     try:
-        from reachy_mini.motion.recorded_move import DEFAULT_EMOTIONS_DATASET, RecordedMoves
+        from huggingface_hub import snapshot_download
+        from reachy_mini.motion.recorded_move import DEFAULT_EMOTIONS_DATASET, SOUND_EXTENSIONS, RecordedMove
 
-        library = RecordedMoves(DEFAULT_EMOTIONS_DATASET)
+        wanted = [f"{name}.*" for name in RECORDED.values()]
+        try:
+            folder = Path(snapshot_download(DEFAULT_EMOTIONS_DATASET, repo_type="dataset", token=False,
+                                            allow_patterns=wanted, local_files_only=True))  # fmt: skip
+            if not all((folder / f"{name}.json").exists() for name in RECORDED.values()):
+                raise FileNotFoundError(folder)
+        except Exception:  # not all cached: fetch these files alone
+            folder = Path(snapshot_download(DEFAULT_EMOTIONS_DATASET, repo_type="dataset", token=False,
+                                            allow_patterns=wanted))  # fmt: skip
     except Exception as error:
         logger.info("no recorded emotions (%s): the robot shows its drawn expressions", error)
-    else:
-        for expression, name in RECORDED.items():
-            try:
-                move = library.get(name)
-                end = move.timestamps[-1]
-                samples = [pose_of(*move.evaluate(k / RECORDED_HZ)[:2]) for k in range(math.ceil(end * RECORDED_HZ))]
-                clip = recorded(samples, RECORDED_HZ, _sound(move.sound_path))
-            except Exception as error:
-                logger.info("the recorded emotion %s cannot be read (%s): the drawn one stays", name, error)
-                continue
-            if clip is None:
-                logger.info("the recorded emotion %s goes beyond the robot's limits: the drawn one stays", name)
-            else:
-                expressions[expression] = clip
-    return Vocabulary(expressions)
+        return
+    for expression, name in RECORDED.items():
+        try:
+            move = RecordedMove(json.loads((folder / f"{name}.json").read_text()))
+            sound = next((path for ext in SOUND_EXTENSIONS if (path := folder / f"{name}{ext}").exists()), None)
+            samples = [
+                pose_of(*move.evaluate(k / CLIP_HZ)[:2]) for k in range(math.ceil(move.timestamps[-1] * CLIP_HZ))
+            ]
+            clip = recorded(samples, _sound(sound))
+        except Exception as error:
+            logger.info("the recorded emotion %s cannot be read (%s): the drawn one stays", name, error)
+            continue
+        if clip is None:
+            logger.info("the recorded emotion %s goes beyond the robot's limits: the drawn one stays", name)
+        else:
+            expressions[expression] = clip
 
 
 def _sound(path: Any) -> Sound | None:

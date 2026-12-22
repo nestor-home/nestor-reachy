@@ -13,7 +13,6 @@ from nestor_reachy.pose import (
     LOUDNESS_RATE,
     ZERO,
     Pose,
-    Speeds,
     axes,
     min_jerk,
     per_axis,
@@ -33,12 +32,13 @@ QUIET_DB, LOUD_DB = -46.0, -18.0  # the voice's loudness, from silence to full
 
 class Follower:
     """Moves a pose toward its goal as a body moves: speeding up and slowing down smoothly (bounded acceleration), no
-    axis faster than `speeds`, settling without overshoot. A goal that jumps (the head rising, the gaze turning to
+    axis faster than `FOLLOW_PACE`, settling without overshoot. A goal that jumps (the head rising, the gaze turning to
     someone, an attitude changing) becomes a motion."""
 
-    def __init__(self, at: Pose, speeds: Speeds = FOLLOW_PACE) -> None:
-        self._caps = per_axis(speeds)
-        self._accels = [cap / ACCELERATE_S for cap in self._caps]
+    _CAPS = per_axis(FOLLOW_PACE)
+    _ACCELS = tuple(cap / ACCELERATE_S for cap in _CAPS)
+
+    def __init__(self, at: Pose) -> None:
         self.reset(at)
 
     def reset(self, at: Pose) -> None:
@@ -52,7 +52,7 @@ class Follower:
         steps = max(1, math.ceil(max(dt, 0.0) / SUBSTEP_S))
         h = max(dt, 0.0) / steps
         for _ in range(steps):
-            for i, (cap, accel) in enumerate(zip(self._caps, self._accels, strict=True)):
+            for i, (cap, accel) in enumerate(zip(self._CAPS, self._ACCELS, strict=True)):
                 gap = target[i] - self._x[i]
                 wanted = math.copysign(min(cap, math.sqrt(2 * accel * abs(gap)) * 0.9, abs(gap) / SETTLE_S), gap)
                 self._v[i] += max(-accel * h, min(accel * h, wanted - self._v[i]))
@@ -63,11 +63,10 @@ class Follower:
 class Joiner:
     """Targets as the motors get them. A target that goes on as its motion was heading passes as it is; one that jumps
     (one move replacing another, a frame late) is joined: the gap is taken up at once, then let go over `JOIN_S` in
-    minimum jerk. Whatever comes, what is sent never moves faster than `ceiling`."""
+    minimum jerk. Whatever comes, what is sent never moves faster than `CEILING`."""
 
-    def __init__(self, at: Pose, ceiling: Speeds = CEILING) -> None:
-        self._ceiling = ceiling
-        self._sent = self._target = at
+    def __init__(self, at: Pose) -> None:
+        self.sent = self._target = at  # what was last sent
         self._velocity = (0.0,) * len(JUMP)  # how the target was moving, per axis
         self._gap = ZERO  # the last jump, as it was then
         self._since = JOIN_S
@@ -78,14 +77,14 @@ class Joiner:
         was, now = axes(self._target), axes(target)
         heading = zip(was, now, self._velocity, JUMP, strict=True)
         if any(abs(b - (a + v * dt)) > jump for a, b, v, jump in heading):
-            self._gap, self._since, self._velocity = self._sent - target, 0.0, (0.0,) * len(JUMP)
+            self._gap, self._since, self._velocity = self.sent - target, 0.0, (0.0,) * len(JUMP)
         else:
             self._since += dt
             self._velocity = tuple((b - a) / dt for a, b in zip(was, now, strict=True)) if dt else self._velocity
         self._target = target
         wanted = target + self._gap.scaled(1 - min_jerk(min(1.0, self._since / JOIN_S)))
-        self._sent = toward(self._sent, wanted, dt, self._ceiling)
-        return self._sent
+        self.sent = toward(self.sent, wanted, dt, CEILING)
+        return self.sent
 
 
 @dataclass(slots=True)
@@ -108,14 +107,22 @@ class Loudness:
         start = max(now + HEARD_AFTER_S, self._heard[-1].end if self._heard else 0.0)
         self._heard.append(_Heard(start, start + len(pcm) / 2 / rate, loudness(pcm)))
 
+    def sounding(self, now: float) -> bool:
+        """A sound (not silence) is heard from the speaker now."""
+        return self._now(now) > 0.0
+
     def at(self, now: float) -> float:
-        while self._heard and self._heard[0].end <= now:
-            self._heard.popleft()
-        wanted = self._heard[0].loudness if self._heard and self._heard[0].start <= now else 0.0
+        wanted = self._now(now)
         dt = 0.0 if self._at is None else max(0.0, now - self._at)
         self._at = now
         self._level += max(-LOUDNESS_RATE * dt, min(LOUDNESS_RATE * dt, wanted - self._level))
         return self._level
+
+    def _now(self, now: float) -> float:
+        """The loudness of what is heard now."""
+        while self._heard and self._heard[0].end <= now:
+            self._heard.popleft()
+        return self._heard[0].loudness if self._heard and self._heard[0].start <= now else 0.0
 
 
 def loudness(pcm: bytes) -> float:

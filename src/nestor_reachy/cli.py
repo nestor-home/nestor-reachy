@@ -45,6 +45,7 @@ from nestor_satellite import InvalidEnrollment, PairingFailed
 from nestor_satellite import cli as sdk
 
 from nestor_reachy.driver import DISTRIBUTION, ReachySatellite
+from nestor_reachy.pose import EXPRESSIONS
 from nestor_reachy.robot import DAEMON, connect, stop
 
 
@@ -97,7 +98,7 @@ async def serve(args: argparse.Namespace) -> None:
             camera=reachy.camera if reachy is not None else None,
             ears=reachy.ears if reachy is not None else None,
             eyes=reachy.eyes if reachy is not None else None,
-            vocabulary=reachy.vocabulary if reachy is not None else None,
+            expressions=reachy.expressions if reachy is not None else EXPRESSIONS,
             tokens=args.token_file or f"~/.config/nestor-reachy/{device_id}.json",
             device_id=device_id,
             enrollment=args.pairing_uri or args.pairing_code,

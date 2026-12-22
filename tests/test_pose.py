@@ -3,7 +3,7 @@ import math
 
 from nestor_satellite import Behavior, Expression
 
-from nestor_reachy import Limits, Pose
+from nestor_reachy import LIMITS, Pose
 from nestor_reachy.motion import Follower, Joiner
 from nestor_reachy.pose import (
     ASLEEP,
@@ -100,16 +100,16 @@ def test_the_head_sways_with_the_voice_and_is_still_in_silence() -> None:
     assert max(p.yaw for p in loud) - min(p.yaw for p in loud) > 1
 
 
-def recording(amplitude: float, hz: float, seconds: float = 2.0, rate: float = 100) -> list[Pose]:
-    """A recording: the head rolling, the antennas flapping, from a pose that is not zero."""
+def recording(amplitude: float, hz: float, seconds: float = 2.0) -> list[Pose]:
+    """A recording (`CLIP_HZ` a second): the head rolling, the antennas flapping, from a pose that is not zero."""
     start = Pose(pitch=-3, z=12, antennas=(-0.2, 0.3))
-    return [start + Pose(roll=amplitude * math.sin(2 * math.pi * hz * k / rate),
-                         antennas=(0.8 * math.sin(2 * math.pi * hz * k / rate), 0.0))
-            for k in range(int(seconds * rate))]  # fmt: skip
+    return [start + Pose(roll=amplitude * math.sin(2 * math.pi * hz * k / CLIP_HZ),
+                         antennas=(0.8 * math.sin(2 * math.pi * hz * k / CLIP_HZ), 0.0))
+            for k in range(int(seconds * CLIP_HZ))]  # fmt: skip
 
 
 def test_a_recording_within_reach_plays_as_recorded_then_back_to_still() -> None:
-    clip = recorded(recording(amplitude=12, hz=2.0), 100)  # 150°/s at its quickest: as it was recorded
+    clip = recorded(recording(amplitude=12, hz=2.0))  # 150°/s at its quickest: as it was recorded
     assert clip is not None
     assert clip.samples[0] == clip.samples[-1] == ZERO, "from and back to the pose it plays over"
     for k in range(0, 100, 7):  # every 0.14 s of the recording, unchanged
@@ -119,13 +119,13 @@ def test_a_recording_within_reach_plays_as_recorded_then_back_to_still() -> None
 
 
 def test_a_recording_beyond_the_robots_limits_is_left_out() -> None:
-    assert recorded(recording(amplitude=45, hz=0.5), 100) is None, "clamped, it would not be what was recorded"
-    assert recorded([Pose()], 100) is None
+    assert recorded(recording(amplitude=45, hz=0.5)) is None, "clamped, it would not be what was recorded"
+    assert recorded([Pose()]) is None
 
 
 def test_clamping_holds_any_pose_within_limits_and_drops_nonsense() -> None:
     wild = Pose(roll=90, pitch=-90, yaw=float("nan"), z=50, antennas=(1.5, float("inf")), x=-40, y=10)
-    limits = Limits(tilt_deg=10, yaw_deg=30, shift_mm=20, z_mm=(-30, 5), antenna_raised_rad=3, antenna_hanging_rad=0.5)
-    assert wild.clamped(limits) == Pose(10, -10, 0.0, 5, (0.5, 0.0), x=-20, y=10)
-    raised = Pose(antennas=(-2.9, 2.9), yaw=-50)
-    assert raised.clamped(limits) == Pose(antennas=(-2.9, 2.9), yaw=-30), "raised further than they hang forward"
+    tilt, hanging = LIMITS.tilt_deg, LIMITS.antenna_hanging_rad
+    assert wild.clamped() == Pose(tilt, -tilt, 0.0, LIMITS.z_mm[1], (hanging, 0.0), x=-LIMITS.shift_mm, y=10)
+    raised = Pose(antennas=(-2.9, 2.9), yaw=-90)
+    assert raised.clamped() == Pose(antennas=(-2.9, 2.9), yaw=-LIMITS.yaw_deg), "raised further than they hang forward"

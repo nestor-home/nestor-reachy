@@ -1,6 +1,8 @@
 """Connecting to a Reachy Mini, with the daemon and the SDK replaced."""
 
 import asyncio
+import json
+import logging
 import math
 import sys
 import threading
@@ -18,7 +20,7 @@ from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
 from nestor_reachy.pose import CLIP_HZ, EXPRESSIONS, SLEEP
 from nestor_reachy.robot import SOFT_S, stop
 
-from .doubles import Clock, peak_speeds
+from .doubles import Clock, peak_speeds, until
 
 SLEEP_HEAD = "the SDK's sleep pose"
 
@@ -370,17 +372,22 @@ async def test_the_array_listens_toward_a_direction_then_all_around_again(
     assert sum(azimuths) / 2 == pytest.approx(math.radians(60)), "the direction of arrival's own angle"
     assert azimuths[1] - azimuths[0] > 0, "two beams, either side"
     assert written["AEC_FIXEDBEAMSGATING"] == [1] and array.respeaker.written[-1] == ("AEC_FIXEDBEAMSONOFF", [1])
+    array.respeaker.written.clear()
+    await reachy.ears.focus(40.0)  # the person moved
+    assert [name for name, _ in array.respeaker.written] == ["AEC_FIXEDBEAMSAZIMUTH_VALUES"], "only what changed"
     await reachy.ears.unfocus()
     assert array.respeaker.written[-1] == ("AEC_FIXEDBEAMSONOFF", [0])
+    await reachy.ears.focus(30.0)
+    assert array.respeaker.written[-1] == ("AEC_FIXEDBEAMSONOFF", [1]), "on again"
     array.respeaker.broken = True
     await reachy.ears.focus(0.0)  # a failed write is logged, not raised
 
 
 class FakeMove:
-    """A recorded move as the SDK reads it: the head rolling at `hz` for 2 s, with a sound file."""
+    """A recorded move as the SDK reads it from its file: the head rolling at `hz` for 2 s."""
 
-    def __init__(self, amplitude: float, hz: float, sound: Any) -> None:
-        self.amplitude, self.hz, self.sound_path = amplitude, hz, sound
+    def __init__(self, move: dict[str, float]) -> None:
+        self.amplitude, self.hz = move["amplitude"], move["hz"]
         self.timestamps = [k / 100 for k in range(200)]
 
     def evaluate(self, t: float) -> tuple[Any, Any, float]:
@@ -390,43 +397,54 @@ class FakeMove:
         return head, np.array([-0.2, 0.2]), 0.0
 
 
-async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_as_recorded_with_their_sounds(
+def library(monkeypatch: pytest.MonkeyPatch, download: Any) -> None:
+    """Pollen's emotions library, fetched by `download` (as `huggingface_hub.snapshot_download`)."""
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download))
+    monkeypatch.setitem(sys.modules, "reachy_mini.motion.recorded_move",
+                        SimpleNamespace(DEFAULT_EMOTIONS_DATASET="pollen-robotics/reachy-mini-emotions-library",
+                                        SOUND_EXTENSIONS=(".wav", ".ogg"), RecordedMove=FakeMove))  # fmt: skip
+
+
+async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_once_fetched_alone(
     sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     import soundfile
 
-    chirp = tmp_path / "chirp.ogg"
-    soundfile.write(chirp, np.full((800, 2), 0.25), 8000)
-    moves = {
-        "laughing2": FakeMove(12, 2.0, chirp),
-        "enthusiastic2": FakeMove(45, 0.5, None),
-    }  # the second, beyond the limits
+    (tmp_path / "laughing2.json").write_text(json.dumps({"amplitude": 12, "hz": 2.0}))
+    soundfile.write(tmp_path / "laughing2.ogg", np.full((800, 2), 0.25), 8000)
+    (tmp_path / "enthusiastic2.json").write_text(json.dumps({"amplitude": 45, "hz": 0.5}))  # beyond the limits
+    fetched, fetching = [], threading.Event()
 
-    class Library:
-        def __init__(self, name: str) -> None:
-            assert name == "pollen-robotics/reachy-mini-emotions-library"
+    def download(name: str, **options: Any) -> str:
+        assert name == "pollen-robotics/reachy-mini-emotions-library"
+        fetched.append(options)
+        fetching.wait(5)
+        return str(tmp_path)
 
-        def get(self, name: str) -> FakeMove:
-            if name not in moves:
-                raise ValueError(name)
-            return moves[name]
-
-    monkeypatch.setitem(sys.modules, "reachy_mini.motion.recorded_move",
-                        SimpleNamespace(DEFAULT_EMOTIONS_DATASET="pollen-robotics/reachy-mini-emotions-library",
-                                        RecordedMoves=Library))  # fmt: skip
+    library(monkeypatch, download)
     reachy = await connect(daemon.url)
-    assert reachy is not None
-    expressions = reachy.vocabulary.expressions
+    assert reachy is not None and dict(reachy.expressions) == EXPRESSIONS, "the voice does not wait for them"
+    fetching.set()
+    expressions = reachy.expressions
+    await until(lambda: expressions[Expression.JOY] != EXPRESSIONS[Expression.JOY])
+    assert all(sorted(o["allow_patterns"]) == ["enthusiastic2.*", "laughing2.*", "resigned1.*", "thoughtful2.*"]
+               for o in fetched), "only their files"  # fmt: skip
     joy = expressions[Expression.JOY]
     assert 11.5 < max(p.roll for p in joy.samples) < 12.5, "the recording, as large as it was"
     assert peak_speeds(joy.samples, 1 / CLIP_HZ).angle_deg_s > 140, "and as quick"
     assert joy.sound is not None and joy.sound.rate == 8000 and len(joy.sound.pcm) == 1600, "its sound, mono"
-    assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], (
-        "beyond the robot's limits: the drawn one"
-    )
+    assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], "beyond the limits: the drawn one"
     assert expressions[Expression.SIGH] == EXPRESSIONS[Expression.SIGH], "missing: the drawn one"
 
 
-async def test_without_the_emotions_library_the_drawn_expressions_stay(sdk: list[FakeMini], daemon: Daemon) -> None:
-    reachy = await connect(daemon.url)
-    assert reachy is not None and dict(reachy.vocabulary.expressions) == EXPRESSIONS
+async def test_without_the_emotions_library_the_drawn_expressions_stay(
+    sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def offline(name: str, **options: Any) -> str:
+        raise OSError("no network")
+
+    library(monkeypatch, offline)
+    with caplog.at_level(logging.INFO):
+        reachy = await connect(daemon.url)
+        await until(lambda: "no recorded emotions" in caplog.text)
+    assert reachy is not None and dict(reachy.expressions) == EXPRESSIONS

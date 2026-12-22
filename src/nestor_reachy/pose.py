@@ -18,7 +18,7 @@ target faster, and joins a jump (a move replacing another, a stalled frame) smoo
 
 import itertools
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -26,7 +26,6 @@ from nestor_satellite import Behavior, Expression
 
 RATE_HZ = 30
 CLIP_HZ = 50  # samples per second of a move
-MIN_JERK_PEAK = 1.875  # a minimum jerk move's peak speed, over its average one
 
 
 class Gesture(StrEnum):
@@ -79,25 +78,25 @@ class Pose:
     def __sub__(self, other: "Pose") -> "Pose":
         return Pose.of([a - b for a, b in zip(axes(self), axes(other), strict=True)])
 
-    def scaled(self, turns: float, z: float | None = None, antennas: float | None = None) -> "Pose":
-        """The turns of the head (roll, pitch, yaw) times `turns`, its position times `z` and the antennas times
-        `antennas` (both `turns` by default)."""
-        z = turns if z is None else z
-        a = turns if antennas is None else antennas
-        return Pose(self.roll * turns, self.pitch * turns, self.yaw * turns, self.z * z,
-                    (self.antennas[0] * a, self.antennas[1] * a), self.x * z, self.y * z)  # fmt: skip
+    def scaled(self, head: float, antennas: float | None = None) -> "Pose":
+        """The head's turns and position times `head`, the antennas times `antennas` (`head` by default)."""
+        a = head if antennas is None else antennas
+        return Pose(self.roll * head, self.pitch * head, self.yaw * head, self.z * head,
+                    (self.antennas[0] * a, self.antennas[1] * a), self.x * head, self.y * head)  # fmt: skip
 
-    def clamped(self, limits: Limits = LIMITS) -> "Pose":
+    def clamped(self) -> "Pose":
+        """Within `LIMITS`, nonsense (not a number) dropped to 0."""
+
         def clamp(value: float, low: float, high: float) -> float:
             return max(low, min(high, value)) if math.isfinite(value) else 0.0
 
-        tilt, yaw, shift = limits.tilt_deg, limits.yaw_deg, limits.shift_mm
-        raised, hanging = limits.antenna_raised_rad, limits.antenna_hanging_rad
+        tilt, yaw, shift = LIMITS.tilt_deg, LIMITS.yaw_deg, LIMITS.shift_mm
+        raised, hanging = LIMITS.antenna_raised_rad, LIMITS.antenna_hanging_rad
         return Pose(
             clamp(self.roll, -tilt, tilt),
             clamp(self.pitch, -tilt, tilt),
             clamp(self.yaw, -yaw, yaw),
-            clamp(self.z, *limits.z_mm),
+            clamp(self.z, *LIMITS.z_mm),
             (clamp(self.antennas[0], -raised, hanging), clamp(self.antennas[1], -hanging, raised)),
             clamp(self.x, -shift, shift),
             clamp(self.y, -shift, shift),
@@ -148,7 +147,7 @@ GESTURE_PACE = Speeds(100.0, 60.0, 8.0)
 STROKE_S = 0.15
 
 
-def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = CEILING) -> Pose:
+def toward(current: Pose, target: Pose, dt: float, speeds: Speeds) -> Pose:
     """The pose `dt` seconds on from `current`, moving to `target` in a straight line, no axis faster than `speeds`."""
 
     def step(now: float, wanted: float, speed: float) -> float:
@@ -158,7 +157,7 @@ def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = CEILING) -> 
     return Pose.of(list(map(step, axes(current), axes(target), per_axis(speeds))))
 
 
-def travel_s(start: Pose, end: Pose, speeds: Speeds = CEILING) -> float:
+def travel_s(start: Pose, end: Pose, speeds: Speeds) -> float:
     """How long going from `start` to `end` takes when no axis moves faster than `speeds`."""
     return max(abs(b - a) / speed for a, b, speed in zip(axes(start), axes(end), per_axis(speeds), strict=True))
 
@@ -184,7 +183,7 @@ FULL = Stance(1.0, 1.0)  # in a conversation, or anything else occupies it: the 
 
 def base(stance: Stance) -> Pose:
     """Where the stance holds the head and antennas, before the attitude."""
-    return REST + _LIFT.scaled(stance.head, stance.head, stance.antennas)
+    return REST + _LIFT.scaled(stance.head, stance.antennas)
 
 
 def attitude(behavior: Behavior, t: float, stance: Stance) -> Pose:
@@ -199,12 +198,13 @@ def attitude(behavior: Behavior, t: float, stance: Stance) -> Pose:
         offset = Pose(z=1)
     else:
         offset = ZERO
-    return breath + offset.scaled(stance.head, stance.head, stance.antennas)
+    return breath + offset.scaled(stance.head, stance.antennas)
 
 
 def sway(loudness: float, t: float) -> Pose:
     """The head following the voice it plays: `loudness` from 0 (silence) to 1, changing no faster than
-    `LOUDNESS_RATE` per second; each axis an oscillator of its own."""
+    `LOUDNESS_RATE` per second; each axis an oscillator of its own. The same idea as Pollen's `SwayRollRT`
+    (`reachy_mini.motion.speech_tapper`), not used: importing it loads the whole SDK in this pure module."""
     return Pose(
         roll=_SWAY_ROLL * loudness * math.sin(2 * math.pi * 1.3 * t + 0.4),
         pitch=_SWAY_PITCH * loudness * math.sin(2 * math.pi * 1.1 * t),
@@ -296,15 +296,13 @@ EXPRESSIONS: dict[Expression, Clip] = {
 }
 
 
-def recorded(samples: Sequence[Pose], rate: float, sound: Sound | None = None, limits: Limits = LIMITS) -> Clip | None:
-    """A recorded move (`samples` taken `rate` times a second, absolute poses) as a `Clip`, played as recorded: offsets
-    from its first pose, resampled at `CLIP_HZ`, then back to zero in minimum jerk. `None` when a pose of it goes
-    beyond `limits`: clamped, it would not be what was recorded."""
-    if len(samples) < 2 or any(p != p.clamped(limits) for p in samples):
+def recorded(samples: Sequence[Pose], sound: Sound | None = None) -> Clip | None:
+    """A recorded move (absolute poses, `CLIP_HZ` a second) as a `Clip`, played as recorded: offsets from its first
+    pose, then back to zero in minimum jerk. `None` when a pose of it goes beyond `LIMITS`: clamped, it would not be
+    what was recorded."""
+    if len(samples) < 2 or any(p != p.clamped() for p in samples):
         return None
-    relative = [p - samples[0] for p in samples]
-    count = math.floor((len(relative) - 1) / rate * CLIP_HZ) + 1
-    clip = [_sample(relative, k * rate / CLIP_HZ) for k in range(count)]
+    clip = [p - samples[0] for p in samples]
     return Clip((*clip, *_ramp(clip[-1], ZERO)), sound)
 
 
@@ -312,10 +310,3 @@ def _sample(poses: Sequence[Pose], position: float) -> Pose:
     """`poses` joined in straight lines, at `position` (in samples)."""
     i = min(int(position), len(poses) - 2)
     return lerp(poses[i], poses[i + 1], position - i)
-
-
-@dataclass(frozen=True, slots=True)
-class Vocabulary:
-    """The robot's expressions: Pollen's recordings where chosen, with their sounds; drawn otherwise."""
-
-    expressions: Mapping[Expression, Clip] = field(default_factory=lambda: EXPRESSIONS)

@@ -18,14 +18,14 @@ ANTENNAS_ONLY = "antennas only"
 
 def peak_speeds(poses: Iterable[Pose], dt: float) -> Speeds:
     """The fastest each kind of axis moved over `poses`, taken `dt` seconds apart."""
-    angle = z = antenna = 0.0
+    angle = mm = antenna = 0.0  # axes: roll, pitch, yaw, z, the antennas, x, y
     previous: Pose | None = None
     for p in poses:
         if previous is not None:
             d = [abs(b - a) / dt for a, b in zip(axes(previous), axes(p), strict=True)]
-            angle, z, antenna = max(angle, *d[:3]), max(z, d[3]), max(antenna, *d[4:])
+            angle, mm, antenna = max(angle, *d[:3]), max(mm, d[3], *d[6:]), max(antenna, *d[4:6])
         previous = p
-    return Speeds(angle, z, antenna)
+    return Speeds(angle, mm, antenna)
 
 
 def within(speeds: Speeds, limit: Speeds) -> bool:
@@ -160,15 +160,18 @@ def laid_down(events: list[tuple[Any, ...]]) -> bool:
     return [event[0] for event in events[-2:]] == ["lie down", "torque"] and events[-1] == ("torque", False)
 
 
+def tone(level: float, seconds: float, rate: int = 16000) -> bytes:
+    """A steady tone, 16-bit mono at `rate`, `level` of full scale."""
+    n = int(seconds * rate)
+    return struct.pack(f"<{n}h", *(int(level * 32767 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n)))
+
+
 class ToneSource(SilenceSource):
     """A microphone that hears a steady tone, in real time: once woken, sound goes out."""
 
     async def read(self) -> bytes:
         frame = await super().read()
-        samples = len(frame) // 2
-        return struct.pack(
-            f"<{samples}h", *(int(3000 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(samples))
-        )
+        return tone(0.1, len(frame) // 2 / 48000, 48000)
 
 
 def linked(clock: Clock, behavior: Behavior = Behavior.IDLE, **options: Any) -> Animator:

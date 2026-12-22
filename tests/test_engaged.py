@@ -2,45 +2,50 @@
 it, back to sleep at once after a quick request; what became of a turn, the voice's sway, the assistant's moves."""
 
 import asyncio
-import math
-import struct
 from collections.abc import Callable
 
 import pytest
-from nestor_satellite import Attention, Behavior, Expression, Meaning, Use
+from nestor_satellite import Behavior, Expression, Meaning, Use
 
-from nestor_reachy import REST, Animator, SafeRobot, Vocabulary
+from nestor_reachy import REST, Animator, SafeRobot
 from nestor_reachy.pose import EXPRESSIONS, GESTURES, Clip, Gesture, Pose, Sound, keyframes
 
-from .doubles import Clock, RecordingRobot, frames, linked, on_the_clock, reach, run_for, spread, until
+from .doubles import (
+    Clock,
+    RecordingRobot,
+    frames,
+    linked,
+    on_the_clock,
+    reach,
+    run_for,
+    spread,
+    tone,
+    until,
+)
 
 VOICE = frozenset({Use.VOICE})
 
 
-def woken(animator: Animator) -> None:
-    """As the SDK tells a wake: a glance, then the voice engaging it."""
-    animator.attention(Attention.GLANCE)
-    animator.engaged(VOICE)
-
-
-def test_woken_it_glances_then_gives_its_full_attention_as_the_exchange_goes_on_and_lowers_its_head_asleep() -> None:
+def test_woken_it_glances_then_gives_its_full_attention_as_the_conversation_goes_on_and_lowers_its_head_asleep() -> (
+    None
+):
     clock = Clock()
     played: list[tuple[bytes, int]] = []
     animator = linked(clock, cue=lambda pcm, rate: played.append((pcm, rate)))
     asleep = run_for(animator, clock, 2)[-1]
-    woken(animator)
+    animator.engaged(VOICE)
     glancing = run_for(animator, clock, 0.6)
     glance = run_for(animator, clock, 1.5)[-1]
     assert spread(glancing[-1]) > 0.8 and spread(asleep) < 0, "the antennas up within a moment"
     assert 2 < asleep.pitch - glance.pitch < 8, "the head barely lifts"
 
-    animator.attention(Attention.CONVERSATION)
+    animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
     conversation = run_for(animator, clock, 2)[-1]
     assert conversation.pitch < 0 and conversation.z > glance.z + 3, "the head up"
 
     animator.engaged(frozenset())
     assert abs(run_for(animator, clock, 3)[-1].pitch - asleep.pitch) < 0.5, "asleep again"
-    woken(animator)
+    animator.engaged(VOICE)
     assert abs(run_for(animator, clock, 2)[-1].pitch - glance.pitch) < 0.5, "the next wake is a glance again"
     assert played == [], "silent: a sound would cover a request said in the same breath"
 
@@ -56,7 +61,7 @@ def test_anything_else_that_occupies_it_lifts_its_head_fully(use: Use) -> None:
 def test_a_glance_lasts_through_the_answer_and_what_became_of_it_then_it_sleeps_again() -> None:
     clock = Clock()
     animator = linked(clock)
-    woken(animator)
+    animator.engaged(VOICE)
     glance = run_for(animator, clock, 2)[-1]
     animator.behavior(Behavior.SPEAKING)
     for meaning in Meaning:
@@ -72,19 +77,14 @@ def test_a_glance_lasts_through_the_answer_and_what_became_of_it_then_it_sleeps_
 def test_once_the_conversation_ends_it_stops_listening_but_a_voice_goes_on_speaking() -> None:
     clock = Clock()
     animator = linked(clock)
-    woken(animator)
+    animator.engaged(VOICE)
     animator.behavior(Behavior.LISTENING)
     animator.engaged(frozenset({Use.LIVE}))
     animator.engaged(frozenset())
     animator.behavior(Behavior.SPEAKING)
-    animator.played(loud(1.0), 16000)
+    animator.played(tone(0.5, 1.0), 16000)
     moving = run_for(animator, clock, 1)
     assert reach(moving) > 0.5, "speaking, asleep or not"
-
-
-def loud(seconds: float) -> bytes:
-    n = int(seconds * 16000)
-    return struct.pack(f"<{n}h", *(int(16000 * math.sin(2 * math.pi * 200 * i / 16000)) for i in range(n)))
 
 
 def test_while_its_voice_plays_the_head_sways_with_it_and_is_calm_in_silence() -> None:
@@ -93,7 +93,7 @@ def test_while_its_voice_plays_the_head_sways_with_it_and_is_calm_in_silence() -
     animator.engaged(frozenset({Use.LIVE}))
     run_for(animator, clock, 2)
     calm = run_for(animator, clock, 1)
-    animator.played(loud(2.0), 16000)
+    animator.played(tone(0.5, 2.0), 16000)
     swaying = run_for(animator, clock, 2)
     assert reach(calm) < 0.2 and reach(swaying) > 1
 
@@ -101,9 +101,9 @@ def test_while_its_voice_plays_the_head_sways_with_it_and_is_calm_in_silence() -
 def test_a_move_with_its_own_sound_plays_it_but_never_over_the_voice() -> None:
     clock = Clock()
     played: list[tuple[bytes, int]] = []
-    chirp = Sound(b"\x02\x00" * 80, 8000)
-    vocabulary = Vocabulary({**EXPRESSIONS, Expression.JOY: Clip(keyframes(Pose(roll=5)).samples, chirp)})
-    animator = linked(clock, vocabulary=vocabulary, cue=lambda pcm, rate: played.append((pcm, rate)))
+    chirp = Sound(tone(0.1, 0.01, 8000), 8000)
+    expressions = {**EXPRESSIONS, Expression.JOY: Clip(keyframes(Pose(roll=5)).samples, chirp)}
+    animator = linked(clock, expressions=expressions, cue=lambda pcm, rate: played.append((pcm, rate)))
     animator.expression(Expression.JOY, 1.0)
     assert played == [(chirp.pcm, chirp.rate)]
     animator.behavior(Behavior.SPEAKING)

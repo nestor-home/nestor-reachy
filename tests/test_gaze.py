@@ -8,16 +8,17 @@ head do. Time is real: the senses are read on the animator's own schedule.
 
 import asyncio
 import random
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 
 import pytest
-from nestor_satellite import Attention, Behavior, Expression, Use
+from nestor_satellite import Behavior, Expression, Use
 
-from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot, Vocabulary
+from nestor_reachy import LIMITS, Animator, Ears, Eyes, SafeRobot
 from nestor_reachy.gaze import FIND_S, GAZE_YAW_DEG
+from nestor_reachy.motion import HEARD_AFTER_S
 from nestor_reachy.pose import EXPRESSIONS, Clip, Gesture, Pose, Sound, keyframes
 
-from .doubles import ANTENNAS_ONLY, RecordingRobot, heartbeat, until
+from .doubles import ANTENNAS_ONLY, RecordingRobot, heartbeat, tone, until
 
 
 class Room:
@@ -30,6 +31,7 @@ class Room:
         self.noise: Callable[[int], float] = lambda n: 0.0
         self.faces: list[tuple[float, float]] = []
         self.heard = 0  # how many times the array was read
+        self.looked = 0  # how many times faces were looked for
         self.listening: float | None = None  # toward, from the body; `None`: all around
 
 
@@ -56,15 +58,15 @@ class RoomEyes(Eyes):
         self.room = room
 
     async def faces(self) -> list[tuple[float, float]]:
+        self.room.looked += 1
         at = self.room.robot.at
         return [(yaw - at.yaw, pitch - at.pitch) for yaw, pitch in self.room.faces]
 
 
 def wake(animator: Animator) -> None:
     """Woken, and the exchange goes on: full attention."""
-    animator.attention(Attention.GLANCE)
     animator.engaged(frozenset({Use.VOICE}))
-    animator.attention(Attention.CONVERSATION)
+    animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
 
 
 @pytest.fixture
@@ -182,14 +184,15 @@ async def test_asleep_nothing_is_read_the_head_looks_ahead_and_the_array_listens
     assert people.heard == heard, "asleep, the array is not read"
 
 
-async def test_its_own_voice_is_not_followed_while_it_speaks(room: tuple[Animator, Room]) -> None:
+async def test_its_own_voice_is_not_followed_while_its_speaker_plays_it(room: tuple[Animator, Room]) -> None:
     animator, people = room
     wake(animator)
-    animator.behavior(Behavior.SPEAKING)
-    people.voice = 15
+    animator.played(tone(0.5, 1.5), 16000)  # its voice, or a sound of its own, written to its speaker
+    await asyncio.sleep(HEARD_AFTER_S + 0.05)
+    heard, people.voice = people.heard, 15  # from its speaker
     await asyncio.sleep(1)
-    assert people.heard == 0, "the array is not read while it speaks"
-    assert all(abs(p.yaw) <= 1 for p in people.robot.targets)
+    assert people.heard == heard, "the array is not read while its speaker plays"
+    assert all(abs(p.yaw) <= 2.5 for p in people.robot.targets), "it sways with its voice, it does not turn"
 
 
 async def test_without_the_arrays_direction_the_head_keeps_its_attitude() -> None:
@@ -218,16 +221,35 @@ async def test_voices_from_two_places_at_once_do_not_turn_the_head(room: tuple[A
     await held(people, 0)
 
 
-async def glancing(room: Room, vocabulary: Vocabulary | None = None) -> Animator:
-    """Woken with its motors off: a glance, the antennas alone powered, the head lying (its sounds go nowhere)."""
+async def glancing(room: Room, expressions: Mapping[Expression, Clip] = EXPRESSIONS) -> Animator:
+    """Woken with its motors off: a glance, the antennas alone powered, the head lying."""
     robot = SafeRobot(room.robot)
     await robot.rest()  # lain down, its motors off
-    animator = Animator(robot, ears=RoomEars(room), vocabulary=vocabulary, cue=lambda pcm, rate: None)
+    # Its sounds go out as the SDK plays them: through its speaker, which tells the animator what it plays.
+    animator = Animator(robot, ears=RoomEars(room), eyes=RoomEyes(room), expressions=expressions,
+                        cue=lambda pcm, rate: animator.played(pcm, rate))  # fmt: skip
     animator.connected(True)
-    animator.attention(Attention.GLANCE)
     animator.engaged(frozenset({Use.VOICE}))
     await animator.start()
     return animator
+
+
+async def test_with_its_head_lying_it_looks_for_no_face_until_the_head_rises() -> None:
+    robot = RecordingRobot()
+    people = Room(robot)
+    people.voice = 20
+    people.faces = [(20, -5)]
+    animator = await glancing(people)
+    beating = asyncio.create_task(heartbeat(animator))
+    try:
+        await until(lambda: people.listening is not None)  # the person placed, by their voice
+        await asyncio.sleep(0.6)
+        assert people.looked == 0, "lying, the camera sees the body, not people"
+        animator.engaged(frozenset({Use.VOICE, Use.CONVERSATION}))
+        await until(lambda: people.looked > 0)
+    finally:
+        beating.cancel()
+        await animator.close()
 
 
 async def test_a_quick_answer_spoken_after_a_glance_leaves_the_head_lying() -> None:
@@ -249,8 +271,8 @@ async def test_its_own_sound_is_not_taken_for_the_person() -> None:
     robot = RecordingRobot()
     people = Room(robot)
     people.voice = 0  # its speaker, while the sound of an expression plays
-    laugh = Clip(keyframes(Pose(roll=5)).samples, Sound(b"\x00\x10" * 16000, 16000))  # 1 s
-    animator = await glancing(people, Vocabulary({**EXPRESSIONS, Expression.JOY: laugh}))
+    laugh = Clip(keyframes(Pose(roll=5)).samples, Sound(tone(0.5, 1.0), 16000))
+    animator = await glancing(people, {**EXPRESSIONS, Expression.JOY: laugh})
     animator.expression(Expression.JOY, 1.0)
     beating = asyncio.create_task(heartbeat(animator))
     try:

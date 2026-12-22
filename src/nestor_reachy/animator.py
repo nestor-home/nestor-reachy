@@ -4,11 +4,11 @@ Safety never depends on the network: the loop runs locally and rests the robot w
 when nothing (intent or audio) has been heard from it for `watchdog_s`, so a frozen core cannot leave the head
 mid-gesture.
 
-How far it turns to people (`pose.Stance`) follows what occupies it (`Body.engaged`) and the attention of a wake
-(`Body.attention`). Woken, it glances, silently (a sound would cover a request said in the same breath): the antennas
-rise and the head barely lifts, through the first answer and the listening that follows. Without a second turn it goes
-back to sleep. When a second turn is answered (a conversation), or anything else occupies it (a call, a person
-watching, a picture being taken, a tool running), the head comes up and follows the person. What became of a turn
+How far it turns to people (`pose.Stance`) follows what occupies it (`Body.engaged`). Woken (`Use.VOICE` alone), it
+glances, silently (a sound would cover a request said in the same breath): the antennas rise and the head barely
+lifts, through the first answer and the listening that follows. Without a second turn it goes back to sleep. When the
+conversation goes on (`Use.CONVERSATION`), or anything else occupies it (a call, a person watching, a picture being
+taken, a tool running), the head comes up and follows the person. What became of a turn
 (`acknowledge`) is the SDK's sounds alone: no gesture. While its voice plays, the head sways with its loudness
 (`played`, from the speaker).
 
@@ -29,22 +29,24 @@ Awake to the conversation, with `ears` (the microphone array), it attends to the
 head turns to them, then onto their face with `eyes`, never toward another voice; the array listens toward them
 (`Ears.focus`) until it sleeps. The senses are read only while awake and linked, `HEAR_HZ` and `LOOK_HZ` times a
 second; otherwise the head looks ahead and the array listens all around. While it speaks, its own voice comes from its
-own speaker: the voice is not followed then, faces still are.
+own speaker: no voice is followed while a sound of its own is heard (what the speaker really plays, not silence),
+faces still are. The camera looks for faces only while the head's motors are on: lying, it sees the body, not people.
 """
 
 import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from nestor_satellite import Attention, Behavior, Body, Expression, Use
+from nestor_satellite import Behavior, Body, Expression, Use
 
 from nestor_reachy.gaze import AHEAD, Ears, Eyes, Gaze
 from nestor_reachy.motion import Follower, Loudness
 from nestor_reachy.pose import (
     ASLEEP,
+    EXPRESSIONS,
     FULL,
     GESTURES,
     GLANCE,
@@ -57,7 +59,6 @@ from nestor_reachy.pose import (
     Pose,
     Sound,
     Stance,
-    Vocabulary,
     attitude,
     base,
     sway,
@@ -97,13 +98,13 @@ class Animator(Body):
         sleep_after_s: float = 300.0,
         ears: Ears | None = None,
         eyes: Eyes | None = None,
-        vocabulary: Vocabulary | None = None,
+        expressions: Mapping[Expression, Clip] = EXPRESSIONS,
         cue: Cue | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._robot = robot
         self._ears, self._eyes = ears, eyes
-        self._vocabulary = vocabulary or Vocabulary()
+        self._expressions = expressions
         self._cue = cue
         self._gaze = Gaze()
         self._follower = Follower(REST)
@@ -114,14 +115,12 @@ class Animator(Body):
         self._clock = clock
         self._behavior = Behavior.IDLE
         self._uses: frozenset[Use] = frozenset()
-        self._attention: Attention | None = None
         self._moves: dict[type[Shown], _Move] = {}  # the latest gesture and expression
         self._showing = 0  # moves asked by the assistant, still being shown
         self._heard_at: float | None = None
         self._identify_at: float | None = None
         self._framed_at: float | None = None
         self._head = (0.0, 0.0)  # where the head looks (yaw, pitch): where it was last sent, or lying
-        self._sounding_until = 0.0  # its own sound plays from its speaker until then
         self._focused: float | None = None  # the direction the array listens toward, from the head
         self._linked = False
         self._loops: list[asyncio.Task[None]] = []
@@ -137,16 +136,11 @@ class Animator(Body):
         self._begin(expression, held=False)
 
     def engaged(self, uses: frozenset[Use]) -> None:
-        if Use.VOICE not in uses:
-            self._attention = None  # sleep ends the attention of a wake
+        if Use.VOICE in uses and Use.VOICE not in self._uses:  # a wake: the person who woke it is placed anew
+            self._gaze.reset(self._clock())
         self._uses = uses
         if Use.VOICE not in uses and self._behavior in (Behavior.LISTENING, Behavior.THINKING):
             self._behavior = Behavior.IDLE  # they end with the microphone; its voice goes on speaking
-
-    def attention(self, attention: Attention) -> None:
-        self._attention = attention
-        if attention is Attention.GLANCE:  # a wake: the person who woke it is placed anew
-            self._gaze.reset(self._clock())
 
     def identify(self) -> None:
         self._identify_at = self._clock()
@@ -178,9 +172,9 @@ class Animator(Body):
 
     @property
     def stance(self) -> Stance:
-        """How far it turns to people: up while a conversation (a second turn answered) or anything but the voice
-        occupies it, a glance from the wake until it sleeps, asleep otherwise."""
-        if self._uses - {Use.VOICE} or (Use.VOICE in self._uses and self._attention is Attention.CONVERSATION):
+        """How far it turns to people: up while anything but the voice alone occupies it (the conversation going on, a
+        call...), a glance from the wake until it sleeps, asleep otherwise."""
+        if self._uses - {Use.VOICE}:
             return FULL
         return GLANCE if Use.VOICE in self._uses else ASLEEP
 
@@ -229,7 +223,7 @@ class Animator(Body):
         return current
 
     def _begin(self, shown: Shown, *, held: bool) -> _Move:
-        clip = GESTURES[shown] if isinstance(shown, Gesture) else self._vocabulary.expressions[shown]
+        clip = GESTURES[shown] if isinstance(shown, Gesture) else self._expressions[shown]
         move = self._moves[type(shown)] = _Move(clip, self._clock(), held)
         if self._behavior is not Behavior.SPEAKING:  # never over its voice
             self._play(clip.sound)
@@ -238,7 +232,6 @@ class Animator(Body):
     def _play(self, sound: Sound | None) -> None:
         if sound is not None and self._cue is not None:
             self._cue(sound.pcm, sound.rate)
-            self._sounding_until = self._clock() + len(sound.pcm) / 2 / sound.rate
 
     def _gesturing(self, now: float) -> bool:
         """A gesture is still being shown (or waits for the head to rise)."""
@@ -317,8 +310,8 @@ class Animator(Body):
                 await self._robot.rest()  # whatever is left of it lies down, its motors off
 
     async def _hear(self, ears: Ears) -> None:
-        """Awake, where the person's voice comes from (not while it speaks itself), and the array listening toward
-        them; asleep, all around."""
+        """Awake, where the person's voice comes from (not while a sound of its own is heard), and the array listening
+        toward them; asleep, all around."""
         while not self.lost:
             await asyncio.sleep(1 / HEAR_HZ)
             if not self.awake:
@@ -326,7 +319,7 @@ class Animator(Body):
                     self._focused = None
                     await ears.unfocus()
                 continue
-            if self._behavior is not Behavior.SPEAKING and self._clock() >= self._sounding_until:  # not its own
+            if not self._loudness.sounding(self._clock()):  # not its own
                 direction = await ears.voice()
                 if direction is not None and self.awake:
                     self._gaze.heard(direction, self._head, self._clock())
@@ -338,10 +331,10 @@ class Animator(Body):
                     await ears.focus(toward)
 
     async def _look(self, eyes: Eyes) -> None:
-        """Awake, the faces in sight, once the person who woke it is placed."""
+        """Awake, the faces in sight, once the person who woke it is placed and the head's motors are on."""
         while not self.lost:
             await asyncio.sleep(1 / LOOK_HZ)
-            if self.awake and self._gaze.person is not None:
+            if self.awake and self._gaze.person is not None and not self._robot.perked:
                 faces = await eyes.faces()
                 if self.awake:
                     self._gaze.saw(faces, self._head)
