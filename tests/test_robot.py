@@ -1,5 +1,6 @@
 """Connecting to a Reachy Mini, with the daemon and the SDK replaced."""
 
+import asyncio
 import math
 import sys
 import threading
@@ -14,8 +15,10 @@ import pytest
 from nestor_satellite import Expression, PixelFormat
 
 from nestor_reachy import REST, Pose, ReachyMiniRobot, SafeRobot, connect
-from nestor_reachy.pose import EXPRESSIONS, MIN_JERK_PEAK, SLEEP, travel_s
+from nestor_reachy.pose import CLIP_HZ, EXPRESSIONS, SLEEP
 from nestor_reachy.robot import SOFT_S, stop
+
+from .doubles import Clock, peak_speeds
 
 SLEEP_HEAD = "the SDK's sleep pose"
 
@@ -141,14 +144,14 @@ async def test_the_robot_is_driven_through_the_safety_policy(sdk: list[FakeMini]
     assert "POST /api/media/acquire" not in daemon.asked
 
     await robot.start()
-    await robot.set_target(Pose(roll=99, antennas=(0.1, 0.2)))
+    await asyncio.sleep(1 / 30)  # a frame on
+    await robot.set_target(REST + Pose(roll=0.5, antennas=(0.01, -0.01)))
     await robot.close()
     (on, start, target, lie_down, off) = mini.calls
     assert on == ("torque", True) and off == ("torque", False) and mini.exited
-    rise = MIN_JERK_PEAK * travel_s(SLEEP, REST)
     assert start[0] == "goto" and start[1]["pitch"] == REST.pitch and start[2] == list(REST.antennas)
-    assert start[3] == pytest.approx(rise), "from where it lies, no faster than the speed limit"
-    assert target[0] == "set" and 0 < target[1]["roll"] <= 20.0 and target[1]["degrees"] and target[1]["mm"]
+    assert start[3] == SOFT_S, "from where it lies, softly"
+    assert target[0] == "set" and target[1]["roll"] == pytest.approx(0.5) and target[1]["degrees"] and target[1]["mm"]
     assert lie_down == ("goto", SLEEP_HEAD, list(SLEEP.antennas), SOFT_S, None)
     assert start[4] is None, "the body is never turned"
 
@@ -300,14 +303,16 @@ async def test_an_array_that_does_not_answer_gives_no_direction(
 
 
 async def test_with_its_head_lying_the_antennas_alone_are_powered_and_moved(sdk: list[FakeMini]) -> None:
-    mini = FakeMini()
-    robot = SafeRobot(ReachyMiniRobot(mini))
+    mini, clock = FakeMini(), Clock()
+    robot = SafeRobot(ReachyMiniRobot(mini), clock=clock)
     await robot.rest()
     mini.calls.clear()
     await robot.perk()
-    await robot.set_target(Pose(pitch=-10, antennas=(-0.5, 0.5)))
+    for _ in range(20):
+        clock.now += 1 / 30
+        await robot.set_target(Pose(pitch=-10, antennas=(-0.5, 0.5)))
     await robot.rest()
-    on, moved, lie_down, off = mini.calls
+    on, moved, *_, lie_down, off = mini.calls
     assert on == ("torque", True, ["right_antenna", "left_antenna"]), "the head's motors stay off"
     assert moved[0] == "set" and moved[1] is None, "no head target"
     assert lie_down == ("goto", None, list(SLEEP.antennas), SOFT_S, None), "the antennas fold, the head left as it lies"
@@ -347,14 +352,14 @@ class FakeMove:
         return head, np.array([-0.2, 0.2]), 0.0
 
 
-async def test_pollens_recorded_emotions_that_fit_replace_the_drawn_ones_with_their_sounds(
+async def test_pollens_recorded_emotions_within_reach_replace_the_drawn_ones_as_recorded_with_their_sounds(
     sdk: list[FakeMini], daemon: Daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     import soundfile
 
     chirp = tmp_path / "chirp.ogg"
     soundfile.write(chirp, np.full((800, 2), 0.25), 8000)
-    moves = {"laughing2": FakeMove(6, 0.5, chirp), "amazed1": FakeMove(20, 2.0, None)}  # the second, too fast
+    moves = {"laughing2": FakeMove(12, 2.0, chirp), "amazed1": FakeMove(30, 0.5, None)}  # the second, beyond reach
 
     class Library:
         def __init__(self, name: str) -> None:
@@ -372,9 +377,10 @@ async def test_pollens_recorded_emotions_that_fit_replace_the_drawn_ones_with_th
     assert reachy is not None
     expressions = reachy.vocabulary.expressions
     joy = expressions[Expression.JOY]
-    assert joy != EXPRESSIONS[Expression.JOY] and max(p.roll for p in joy.samples) > 5, "the recording"
+    assert 11.5 < max(p.roll for p in joy.samples) < 12.5, "the recording, as large as it was"
+    assert peak_speeds(joy.samples, 1 / CLIP_HZ).angle_deg_s > 140, "and as quick"
     assert joy.sound is not None and joy.sound.rate == 8000 and len(joy.sound.pcm) == 1600, "its sound, mono"
-    assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], "too fast to fit: the drawn one"
+    assert expressions[Expression.EXCITED] == EXPRESSIONS[Expression.EXCITED], "beyond reach: the drawn one"
     assert expressions[Expression.SIGH] == EXPRESSIONS[Expression.SIGH], "missing: the drawn one"
 
 

@@ -3,6 +3,7 @@
 import asyncio
 import math
 import struct
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Any
@@ -115,10 +116,14 @@ def on_the_clock(clock: Clock) -> tuple[RecordingRobot, Animator]:
 
 
 def frames(clock: Clock, *, heard: Animator | None = None) -> Callable[[], None]:
-    """Each call moves `clock` on by a frame; with `heard`, a core that keeps speaking to it meanwhile."""
+    """Each call moves `clock` on as much as real time went by, the animator's frames coming as on the robot; with
+    `heard`, a core that keeps speaking to it meanwhile."""
+    last = time.monotonic()
 
     def frame() -> None:
-        clock.now += 1 / RATE_HZ
+        nonlocal last
+        now = time.monotonic()
+        clock.now, last = clock.now + now - last, now
         if heard is not None:
             heard.heartbeat()
 

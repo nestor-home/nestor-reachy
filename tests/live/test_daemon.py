@@ -15,8 +15,10 @@ from typing import Any
 import pytest
 from nestor_satellite import Attention, Behavior, Expression, Use
 
-from nestor_reachy import REST, SPEEDS, Animator, SafeRobot, connect
-from nestor_reachy.pose import ASLEEP, EXPRESSIONS, FULL, base
+from nestor_reachy import CEILING, REST, Animator, SafeRobot, connect
+from nestor_reachy.motion import JOIN_S
+from nestor_reachy.pose import ASLEEP, EXPRESSIONS, FULL, MIN_JERK_PEAK, SLEEP, base
+from nestor_reachy.robot import SOFT_S
 
 pytestmark = pytest.mark.live
 
@@ -104,14 +106,15 @@ async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_dow
             await robot.set_target(asleep)
             await asyncio.sleep(1 / 30)
         woke, samples = time.monotonic(), []
-        while time.monotonic() - woke < 1.0:  # P1: the head comes up, never faster than the limit
+        while time.monotonic() - woke < 1.0:  # P1: the head comes up, joined, not as a jump
             await robot.set_target(awake)
             samples.append((time.monotonic(), *await read(mini)))
             await asyncio.sleep(1 / 30)
         up = next(t for t, tilt, _, _ in samples if tilt < abs(awake.pitch) + 1.5) - woke
         speeds = [abs(b[1] - a[1]) / (b[0] - a[0]) for a, b in itertools.pairwise(samples) if b[0] > a[0]]
         assert up < 0.6, f"the head took {up:.2f} s to come up"
-        assert max(speeds) < SPEEDS.angle_deg_s * 1.5, f"the head turned at {max(speeds):.0f}°/s"
+        joined = MIN_JERK_PEAK * abs(awake.pitch - asleep.pitch) / JOIN_S  # its peak, joined in minimum jerk
+        assert max(speeds) < min(joined * 1.5, CEILING.angle_deg_s), f"the head turned at {max(speeds):.0f}°/s"
 
         lying, samples = asyncio.create_task(robot.rest()), []  # P3, as closing does before releasing the connection
         while not lying.done():
@@ -124,7 +127,8 @@ async def test_the_robot_starts_softly_wakes_within_its_speed_limit_and_lies_dow
     assert tilt > 20 and height < -20 and antennas > 5, "lying on the body, antennas folded"
     # Over 5 frames, as a single reading lands late or early. A fall in a flat 2 s reads 45 to 50 mm/s here.
     falls = [abs(b[2] - a[2]) / (b[0] - a[0]) for a, b in zip(samples, samples[5:], strict=False)]
-    assert max(falls) < SPEEDS.z_mm_s * 1.4, f"the head went down at {max(falls):.0f} mm/s"
+    soft = MIN_JERK_PEAK * abs(REST.z - SLEEP.z) / SOFT_S
+    assert max(falls) < soft * 1.4, f"the head went down at {max(falls):.0f} mm/s"
 
 
 async def test_asleep_for_a_while_the_robot_lies_down_then_rises_when_woken_and_a_halt_freezes_it(

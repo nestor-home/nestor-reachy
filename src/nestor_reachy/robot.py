@@ -1,16 +1,18 @@
 """The motors behind a small port, and the only way to reach them: `SafeRobot` holds the motor safety policy.
 
-- P1. Every target is clamped to `Limits` and moves no faster than `Speeds`: the head catches up in a straight line.
+- P1. Every target is clamped to `Limits`, and never sent as a jump: the SDK sends a target to the motors as it is,
+  without moving through the way, so a target that jumps (one move replacing another, a frame late) is joined in
+  minimum jerk (`motion.Joiner`), and nothing moves faster than `CEILING`, what the motors can do.
 - P2. Started, the motors are turned on (the SDK pins their targets to the present pose first), then the head goes
-  from where it is to rest in minimum jerk, in 2 s or longer when the way is long: its peak speed stays under
-  `Speeds`, wherever a hand left it. The body is never turned.
+  from where it is to rest in minimum jerk, in 2 s or longer when the way is long, wherever a hand left it. The body
+  is never turned.
 - P3. Closed (end of the program, a stop signal, a caught crash), the head lies down in the SDK's sleep pose in 2 s
   or longer when the way is long, as in P2, then the motors are turned off, even when lying down failed: the robot is
   limp and can be handled. The daemon turns the motors on when it starts: until they are off, they may be on.
 - P4. `halt` turns the motors off at once, with no motion; nothing turns them on again until the program restarts,
   not even a command that was in flight when it came.
 - P5. `rest` lays the head down and turns the motors off; `start` raises it again as in P2. No target is sent
-  before the head has risen. `perk` turns on the antennas alone, the head left lying: they move at once, within
+  before the head has risen. `perk` turns on the antennas alone, the head left lying: they move at once, under
   P1, while the head waits for `start`.
 
 The head's senses come with the connection: the microphone array's direction of arrival and its steerable beams
@@ -18,8 +20,8 @@ The head's senses come with the connection: the microphone array's direction of 
 it (`HeadCamera`, the robot's or the simulator's render) and the faces found in it by Pollen's YuNet detector
 (`HeadEyes`), on the device. A sense that gives nothing is left out, logged once: the satellite runs without it. So
 are Pollen's recorded emotions (`pollen-robotics/reachy-mini-emotions-library`, from the Hugging Face cache the
-daemon fills, else downloaded once): the recordings that fit (`pose.fitted`) replace drawn
-expressions.
+daemon fills, else downloaded once): the ones chosen (`RECORDED`) play as recorded when within reach
+(`pose.recorded`), in place of drawn expressions.
 
 The `reachy-mini` SDK (extra `reachy`) is imported only when connecting.
 """
@@ -40,20 +42,20 @@ import httpx
 from nestor_satellite import Camera, Expression, Frame, PixelFormat
 
 from nestor_reachy.gaze import Ears, Eyes
+from nestor_reachy.motion import Joiner
 from nestor_reachy.pose import (
+    CEILING,
     EXPRESSIONS,
     LIMITS,
     MIN_JERK_PEAK,
     REST,
     SLEEP,
-    SPEEDS,
     Limits,
     Pose,
     Sound,
     Speeds,
     Vocabulary,
-    fitted,
-    toward,
+    recorded,
     travel_s,
 )
 
@@ -62,16 +64,17 @@ logger = logging.getLogger(__name__)
 DAEMON = "http://127.0.0.1:8000"
 ANTENNA_MOTORS = ("right_antenna", "left_antenna")  # the SDK's names for them
 SOFT_S = 2.0  # P2, P3: the shortest time the head takes to rise to rest or to lie down
-STALL_S = 0.1  # P1: a late frame moves the head as if it came this late at most
+STALL_S = 0.1  # P1: a frame later than this is a jump, joined
 FRAME_WAIT_S = 3.0  # the camera gives an image within this, or it gives none
 DETECT_WIDTH = 320  # faces are looked for in an image about this wide (the detector's cost grows with it)
 RECORDED_HZ = 50  # a recorded emotion is read this many times a second
-# The recordings of Pollen's emotions library tried for each expression (`fitted` keeps those within the limits).
+# Pollen's recorded emotions played for an expression: a small set, each within reach of where the head is (most of
+# the library sweeps the head or the antennas well beyond it; none within reach sighs, whispers or clears its throat:
+# those stay drawn).
 RECORDED = {
-    Expression.JOY: "laughing2",
-    Expression.SIGH: "resigned1",
-    Expression.THOUGHTFUL: "thoughtful2",
-    Expression.EXCITED: "amazed1",
+    Expression.JOY: "laughing2",  # a light laugh
+    Expression.THOUGHTFUL: "thoughtful2",  # looking up for an idea
+    Expression.EXCITED: "amazed1",  # discovering something extraordinary
 }
 BEAM_SPREAD_DEG = 10.0  # the two fixed beams, either side of the person: one hears them as they move a little
 
@@ -106,7 +109,8 @@ class Robot(ABC):
 
 
 class SafeRobot:
-    """Whatever computed the pose, the motors never get a target beyond `limits` nor faster than `speeds`.
+    """Whatever computed the pose, the motors never get a target beyond `limits`, a jump, nor one faster than
+    `ceiling`.
 
     Every command goes through `_command`, one at a time and in order: it is carried out to the end even when its
     caller is cancelled (a motion half sent would leave the motors on), and once halted none is sent; one that was in
@@ -116,12 +120,13 @@ class SafeRobot:
         self,
         robot: Robot,
         limits: Limits = LIMITS,
-        speeds: Speeds = SPEEDS,
+        ceiling: Speeds = CEILING,
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._robot, self._limits, self._speeds, self._clock = robot, limits, speeds, clock
+        self._robot, self._limits, self._ceiling, self._clock = robot, limits, ceiling, clock
         self._at: Pose | None = None  # the last target, while the motors hold it
+        self._joiner = Joiner(REST, ceiling)
         self._head = False  # the head's motors hold `_at` too, not only the antennas'
         self._sent_at = 0.0
         self._powered = True  # the motors may be on: not yet turned off (the daemon turns them on when it starts)
@@ -141,7 +146,7 @@ class SafeRobot:
         return self._at is not None and not self._head
 
     async def start(self) -> None:
-        """P2: the motors on, then the head from where it is to rest, no faster than `speeds` at its peak."""
+        """P2: the motors on, then the head from where it is to rest, softly."""
         self._powered = True  # from the moment it is asked: a soft stop then turns them off, whatever came next
         present = await self._command(self._robot.present)
         if present is None:  # halted
@@ -150,6 +155,7 @@ class SafeRobot:
         await self._command(lambda: self._robot.goto(REST, self._soft_s(present, REST)))
         if not self.halted:
             self._at, self._head, self._sent_at = REST, True, self._clock()
+            self._joiner = Joiner(REST, self._ceiling)
 
     async def perk(self) -> None:
         """P5: the antennas' motors on, the head's left off where it lies; quick, as nothing heavy moves."""
@@ -160,6 +166,7 @@ class SafeRobot:
         await self._command(lambda: self._robot.torque(True, head=False))
         if not self.halted:
             self._at, self._head, self._sent_at = present, False, self._clock()
+            self._joiner = Joiner(present, self._ceiling)
 
     async def set_target(self, pose: Pose) -> None:
         """P1; nothing is sent until `start` has raised the head (P2, P5), the antennas' alone once `perk`ed."""
@@ -169,7 +176,7 @@ class SafeRobot:
         wanted = pose.clamped(self._limits)
         if not self._head:
             wanted = replace(self._at, antennas=wanted.antennas)
-        step = toward(self._at, wanted, min(now - self._sent_at, STALL_S), self._speeds)
+        step = self._joiner.step(wanted, min(now - self._sent_at, STALL_S))
         if step != self._at:
             head = self._head
             await self._command(lambda: self._robot.set_target(step, head=head))
@@ -177,8 +184,7 @@ class SafeRobot:
             self._at, self._sent_at = step, now
 
     async def rest(self) -> None:
-        """P3, P5: the head (or the antennas alone, `perk`ed) lies down, no faster than `speeds` at its peak, then the
-        motors are off."""
+        """P3, P5: the head (or the antennas alone, `perk`ed) lies down softly, then the motors are off."""
         head = self._head or self._at is None
         self._at, self._head = None, False
         if not self._powered:
@@ -207,8 +213,8 @@ class SafeRobot:
         await self._robot.close()
 
     def _soft_s(self, start: Pose, end: Pose) -> float:
-        """A minimum jerk move from `start` to `end` in `SOFT_S` or longer: its peak speed stays under `speeds`."""
-        return max(SOFT_S, MIN_JERK_PEAK * travel_s(start, end, self._speeds))
+        """A minimum jerk move from `start` to `end` in `SOFT_S` or longer: its peak speed stays under `ceiling`."""
+        return max(SOFT_S, MIN_JERK_PEAK * travel_s(start, end, self._ceiling))
 
     async def _command[T](self, send: Callable[[], Awaitable[T]]) -> T | None:
         """Send one command after those asked before, to its end; what it returned, or `None` once halted."""
@@ -493,12 +499,12 @@ def _vocabulary() -> Vocabulary:
                 move = library.get(name)
                 end = move.timestamps[-1]
                 samples = [pose_of(*move.evaluate(k / RECORDED_HZ)[:2]) for k in range(math.ceil(end * RECORDED_HZ))]
-                clip = fitted(samples, RECORDED_HZ, _sound(move.sound_path))
+                clip = recorded(samples, RECORDED_HZ, _sound(move.sound_path))
             except Exception as error:
                 logger.info("the recorded emotion %s cannot be read (%s): the drawn one stays", name, error)
                 continue
             if clip is None:
-                logger.info("the recorded emotion %s does not fit the motion limits: the drawn one stays", name)
+                logger.info("the recorded emotion %s goes beyond reach: the drawn one stays", name)
             else:
                 expressions[expression] = clip
     return Vocabulary(expressions)

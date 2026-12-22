@@ -190,8 +190,8 @@ async def test_a_move_cut_short_by_another_says_so(
     await animator.start()
     try:
         await until(lambda: bool(motors.targets), each=frames(clock, heard=animator))
-        showing = asyncio.create_task(animator.show(shown))
-        await until(lambda: clock.now > 103, each=frames(clock, heard=animator))
+        showing, shown_at = asyncio.create_task(animator.show(shown)), clock.now
+        await until(lambda: clock.now > shown_at + 0.2, each=frames(clock, heard=animator))  # halfway through
         replace(animator)
         with pytest.raises(RuntimeError, match="another move"):
             await asyncio.wait_for(showing, 1)

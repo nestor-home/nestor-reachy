@@ -3,30 +3,29 @@ import math
 
 from nestor_satellite import Behavior, Expression
 
-from nestor_reachy import LIMITS, SPEEDS, Limits, Pose
-from nestor_reachy.motion import Follower
+from nestor_reachy import LIMITS, Limits, Pose
+from nestor_reachy.motion import Follower, Joiner
 from nestor_reachy.pose import (
     ASLEEP,
     CLIP_HZ,
     EXPRESSIONS,
-    FIT_REACH,
     FULL,
     GESTURES,
     GLANCE,
     IDENTIFY,
     LOUDNESS_RATE,
-    MOVES,
+    RATE_HZ,
     REST,
     ZERO,
     Clip,
     Gesture,
     attitude,
     base,
-    fitted,
+    recorded,
     sway,
 )
 
-from .doubles import peak_speeds, spread, within
+from .doubles import peak_speeds, spread
 
 MOVES_SHOWN = {**GESTURES, **EXPRESSIONS, "identify": IDENTIFY}
 
@@ -48,26 +47,32 @@ def test_each_attitude_shows_more_as_the_head_rises() -> None:
     assert attitude(Behavior.THINKING, 1.0, ASLEEP).roll == 0
 
 
-def test_every_move_goes_from_still_back_to_still_within_its_speeds() -> None:
+def test_every_move_goes_from_still_back_to_still() -> None:
     for name, clip in MOVES_SHOWN.items():
         assert clip.samples[0] == clip.samples[-1] == ZERO, name
-        assert within(peak_speeds(clip.samples, 1 / CLIP_HZ), MOVES), name
         assert clip.at(-0.1) == clip.at(clip.duration) == ZERO
 
 
-def test_no_move_needs_the_safety_layer_to_slow_it_down_whatever_it_goes_with() -> None:
-    """The stance moving to its farthest, an attitude, the voice's sway changing as fast as it may, and a move: the
-    sum never goes faster than `SPEEDS`, which `SafeRobot` would otherwise crush."""
-    dt = 1 / 200
+def test_its_gestures_go_at_a_lively_pace_without_a_twitch() -> None:
+    """Each stroke of a gesture as quick as the SDK's own on average (20° in 0.2 s), none in less than 0.15 s."""
+    nod = GESTURES[Gesture.NOD]
+    assert nod.duration < 1.0, "two dips within a second"
+    peak = peak_speeds(nod.samples, 1 / CLIP_HZ).angle_deg_s
+    assert 40 < peak < 1.875 * 100 + 1, "a stroke of 6° stretched to 0.15 s: brisk, not a jolt"
+
+
+def test_no_move_needs_the_safety_layer_to_join_or_slow_it_whatever_it_goes_with() -> None:
+    """The stance moving to its farthest, an attitude, the voice's sway changing as fast as it may, and a move: frame
+    after frame, the sum is never taken for a jump nor goes faster than the motors can, `SafeRobot` sends it as is."""
+    dt = 1 / RATE_HZ
     for (name, clip), behavior in itertools.product(MOVES_SHOWN.items(), Behavior):
-        follower = Follower(base(ASLEEP))
-        poses = []
-        for i in range(int((clip.duration + 1) * 200)):
+        follower, joiner = Follower(base(ASLEEP)), Joiner(base(ASLEEP))
+        for i in range(int((clip.duration + 1) * RATE_HZ)):
             t = i * dt
             loudness = abs(((t * LOUDNESS_RATE) % 2) - 1)  # up and down at its fastest
             slow = follower.step(base(FULL) + attitude(behavior, t, FULL) + Pose(yaw=20, pitch=-20), dt)
-            poses.append(slow + sway(loudness, t) + clip.at(t))
-        assert within(peak_speeds(poses, dt), SPEEDS), (name, behavior)
+            frame = slow + sway(loudness, t) + clip.at(t)
+            assert joiner.step(frame, dt) == frame, (name, behavior, t)
 
 
 def test_a_nod_dips_a_shake_turns_both_ways_and_each_moves_the_antennas_too() -> None:
@@ -96,29 +101,26 @@ def test_the_head_sways_with_the_voice_and_is_still_in_silence() -> None:
 
 
 def recording(amplitude: float, hz: float, seconds: float = 2.0, rate: float = 100) -> list[Pose]:
-    """A hand-guided recording: the head rolling, the antennas flapping, from a pose that is not zero, with jitter."""
+    """A recording: the head rolling, the antennas flapping, from a pose that is not zero."""
     start = Pose(pitch=-3, z=12, antennas=(-0.2, 0.3))
-    return [start + Pose(roll=amplitude * math.sin(2 * math.pi * hz * k / rate) + 0.3 * (-1) ** k,
-                         antennas=(2.5 * math.sin(2 * math.pi * hz * k / rate), 0.0))
+    return [start + Pose(roll=amplitude * math.sin(2 * math.pi * hz * k / rate),
+                         antennas=(0.8 * math.sin(2 * math.pi * hz * k / rate), 0.0))
             for k in range(int(seconds * rate))]  # fmt: skip
 
 
-def test_a_recording_that_fits_plays_as_recorded_scaled_into_the_limits_and_back_to_still() -> None:
-    clip = fitted(recording(amplitude=7, hz=0.5), 100)
+def test_a_recording_within_reach_plays_as_recorded_then_back_to_still() -> None:
+    clip = recorded(recording(amplitude=12, hz=2.0), 100)  # 150°/s at its quickest: as it was recorded
     assert clip is not None
     assert clip.samples[0] == clip.samples[-1] == ZERO, "from and back to the pose it plays over"
-    assert within(peak_speeds(clip.samples, 1 / CLIP_HZ), MOVES)
-    assert max(abs(a) for p in clip.samples for a in p.antennas) <= FIT_REACH.antenna_rad + 1e-9
-    rolls = [p.roll for p in clip.samples]
-    assert 6.5 < max(rolls) <= 7.3 and min(rolls) < -6.5, "slow enough: its turns are kept whole"
+    for k in range(0, 100, 7):  # every 0.14 s of the recording, unchanged
+        assert abs(clip.at(k / CLIP_HZ).roll - 12 * math.sin(2 * math.pi * 2.0 * k / CLIP_HZ)) < 0.5
+    assert peak_speeds(clip.samples, 1 / CLIP_HZ).angle_deg_s > 140, "not slowed down"
     assert clip.duration >= 2.0
 
 
-def test_a_recording_too_fast_for_the_limits_is_left_out() -> None:
-    scaled = fitted(recording(amplitude=14, hz=0.4), 100)
-    assert scaled is not None and 8 < max(p.roll for p in scaled.samples) < 12, "scaled down a little"
-    assert fitted(recording(amplitude=20, hz=1.5), 100) is None, "it would show little of what was recorded"
-    assert fitted([Pose()], 100) is None
+def test_a_recording_beyond_reach_is_left_out() -> None:
+    assert recorded(recording(amplitude=25, hz=0.5), 100) is None, "clamped, it would not be what was recorded"
+    assert recorded([Pose()], 100) is None
 
 
 def test_clamping_holds_any_pose_within_limits_and_drops_nonsense() -> None:

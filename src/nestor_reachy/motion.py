@@ -1,5 +1,5 @@
-"""What keeps the robot's motion smooth over time: the slow layer's follower and the voice's loudness. Each holds a
-state and is moved on by the time given to it (no clock of its own, no I/O)."""
+"""What keeps the robot's motion smooth over time: the slow layer's follower, the joints between targets that jump,
+and the voice's loudness. Each holds a state and is moved on by the time given to it (no clock of its own, no I/O)."""
 
 import math
 from collections import deque
@@ -7,9 +7,24 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from nestor_reachy.pose import LOUDNESS_RATE, SLOW, Pose, Speeds, axes, per_axis
+from nestor_reachy.pose import (
+    CEILING,
+    FOLLOW_PACE,
+    LOUDNESS_RATE,
+    ZERO,
+    Pose,
+    Speeds,
+    axes,
+    min_jerk,
+    per_axis,
+    toward,
+)
 
 ACCELERATE_S = 0.25  # the slow layer reaches its full speed in this time, and stops in as much
+JOIN_S = 0.3  # a jump is joined over this time
+# A target further than this from where its motion was heading is a jump (degrees for the head's turns, mm for its
+# height, radians for the antennas): at 30 frames a second, 19 of 20 of Pollen's recorded emotions stray less.
+JUMP = (8.0, 8.0, 8.0, 6.0, 0.4, 0.4)
 SETTLE_S = 0.15  # near its goal, it closes 63 % of the gap in this time
 SUBSTEP_S = 1 / 120
 HEARD_AFTER_S = 0.1  # a sound written to the speaker is heard this much later (its buffer)
@@ -21,7 +36,7 @@ class Follower:
     axis faster than `speeds`, settling without overshoot. A goal that jumps (the head rising, the gaze turning to
     someone, an attitude changing) becomes a motion."""
 
-    def __init__(self, at: Pose, speeds: Speeds = SLOW) -> None:
+    def __init__(self, at: Pose, speeds: Speeds = FOLLOW_PACE) -> None:
         self._caps = per_axis(speeds)
         self._accels = [cap / ACCELERATE_S for cap in self._caps]
         self.reset(at)
@@ -43,6 +58,34 @@ class Follower:
                 self._v[i] += max(-accel * h, min(accel * h, wanted - self._v[i]))
                 self._x[i] += self._v[i] * h
         return Pose.of(self._x)
+
+
+class Joiner:
+    """Targets as the motors get them. A target that goes on as its motion was heading passes as it is; one that jumps
+    (one move replacing another, a frame late) is joined: the gap is taken up at once, then let go over `JOIN_S` in
+    minimum jerk. Whatever comes, what is sent never moves faster than `ceiling`."""
+
+    def __init__(self, at: Pose, ceiling: Speeds = CEILING) -> None:
+        self._ceiling = ceiling
+        self._sent = self._target = at
+        self._velocity = (0.0,) * 6  # how the target was moving, per axis
+        self._gap = ZERO  # the last jump, as it was then
+        self._since = JOIN_S
+
+    def step(self, target: Pose, dt: float) -> Pose:
+        """What to send the motors `dt` seconds on, given `target`."""
+        dt = max(dt, 0.0)
+        was, now = axes(self._target), axes(target)
+        heading = zip(was, now, self._velocity, JUMP, strict=True)
+        if any(abs(b - (a + v * dt)) > jump for a, b, v, jump in heading):
+            self._gap, self._since, self._velocity = self._sent - target, 0.0, (0.0,) * 6
+        else:
+            self._since += dt
+            self._velocity = tuple((b - a) / dt for a, b in zip(was, now, strict=True)) if dt else self._velocity
+        self._target = target
+        wanted = target + self._gap.scaled(1 - min_jerk(min(1.0, self._since / JOIN_S)))
+        self._sent = toward(self._sent, wanted, dt, self._ceiling)
+        return self._sent
 
 
 @dataclass(slots=True)

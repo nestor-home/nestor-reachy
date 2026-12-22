@@ -14,7 +14,7 @@ microphone and speaker (`audio` extra), or the PortAudio devices named by `--inp
 robot's own: "Reachy Mini Audio").
 
 It drives the robot behind the Reachy Mini daemon (`--daemon`), under the safety policy of `nestor_reachy.robot`
-(bounded speed, soft start and stop, motors off after `--sleep-after` minutes asleep). Without a robot, the SDK's
+(no jump, soft start and stop, motors off after `--sleep-after` minutes asleep). Without a robot, the SDK's
 simulator serves the same API (`reachy-mini-daemon --sim`). `nestor-reachy stop`, or SIGQUIT to the running driver,
 turns the motors off at once, until it starts again.
 

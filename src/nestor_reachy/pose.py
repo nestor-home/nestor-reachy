@@ -5,17 +5,15 @@ A target is three layers added together, then clamped to `LIMITS`:
 - the **stance** (`Stance`): how far the robot turns to people. Asleep, the head is lowered and the antennas hang
   (`REST`); at a glance, the head barely lifts and the antennas rise; in a conversation, the head is up. On it, the
   attitude (`attitude`: breathing, leaning in to listen, a wandering gaze while thinking) and the gaze toward the
-  person. The animator smooths this layer (`motion.Follower`), no faster than `SLOW`;
+  person. The animator smooths this layer (`motion.Follower`), turning to people at `FOLLOW_PACE`;
 - a **move** (`Clip`): a gesture (a nod, a shake of the head), an expression, or a wiggle of the antennas to
-  identify itself, as offsets from zero back to zero, no faster than `MOVES`. The built-in ones are keyframes joined
-  in minimum jerk, timed from `MOVES` (`keyframes`); a recording of Pollen's emotions library replaces an expression
-  when it fits (`fitted`);
-- the **speech sway** (`sway`): small head motion that follows the loudness of the voice being played, no faster
-  than `SWAY`.
+  identify itself, as offsets from zero back to zero. The built-in ones are keyframes joined in minimum jerk, at
+  `GESTURE_PACE` (`keyframes`); a recording of Pollen's emotions library replaces an expression when it stays
+  within reach, played as recorded (`recorded`);
+- the **speech sway** (`sway`): small head motion that follows the loudness of the voice being played.
 
-`SLOW`, `MOVES` and `SWAY` are fractions of `SPEEDS` that add up to it, the speed `SafeRobot` never lets a target
-exceed: no layer relies on it to be slowed down. Moves rarely overlap (a gesture and an expression, or identifying
-itself while one plays); when they do, `SafeRobot` bounds their sum.
+The paces are a look, not a limit. The only ceiling is `CEILING`, what the motors can do: `SafeRobot` never sends a
+target faster, and joins a jump (a move replacing another, a stalled frame) smoothly instead of sending it.
 """
 
 import itertools
@@ -112,29 +110,29 @@ SLEEP = Pose(pitch=24.4, z=-44, antennas=(-3.05, 3.05))
 
 @dataclass(frozen=True, slots=True)
 class Speeds:
-    """How fast a target may move, per axis."""
+    """How fast a target moves, per axis."""
 
-    angle_deg_s: float = 60.0  # roll, pitch, yaw
-    z_mm_s: float = 30.0
-    antenna_rad_s: float = 4.0
-
-
-# P1: the fastest any target moves. The SDK's own quickest gesture turns the head 20° in 0.2 s (100°/s on average):
-# these stay under it. The one place to raise them: every layer's share, and which recordings fit, follow.
-SPEEDS = Speeds()
+    angle_deg_s: float  # roll, pitch, yaw
+    z_mm_s: float
+    antenna_rad_s: float
 
 
-def _share(angle: float, z: float, antenna: float) -> Speeds:
-    return Speeds(SPEEDS.angle_deg_s * angle, SPEEDS.z_mm_s * z, SPEEDS.antenna_rad_s * antenna)
+# P1: what the motors can do, and the only ceiling. The antennas: an XL330-M077-T each, 383 rev/min without load at
+# 5 V (Robotis e-manual), 40.1 rad/s. The head: six XL330-M288-T (103 rev/min at 5 V, 618°/s at the horn) through a
+# Stewart platform, which gives no simple bound for the head itself; so the quickest of Pollen's recorded emotions
+# (reachy-mini-emotions-library, 99th percentile of each recording's speed): `wake-mini-up` turns it at 611°/s,
+# `oops1` raises it at 231 mm/s.
+CEILING = Speeds(611.0, 231.0, 40.1)
+# The paces of its own motion, for how they look (not limits). Turning to people and changing stance: lively, as
+# one turns to whoever speaks.
+FOLLOW_PACE = Speeds(90.0, 60.0, 6.0)
+# Its gestures: each stroke at the SDK's own gesture pace on average (its quickest turns the head 20° in 0.2 s), in
+# minimum jerk, and never quicker than `STROKE_S`, below which a small stroke reads as a twitch.
+GESTURE_PACE = Speeds(100.0, 60.0, 8.0)
+STROKE_S = 0.15
 
 
-# Each layer's share of `SPEEDS`, as fractions: raising `SPEEDS` speeds them all up (and fits more recordings).
-SLOW = _share(0.3, 1 / 3, 0.5)  # the stance, the attitude and the gaze, smoothed
-MOVES = _share(0.45, 0.4, 0.4)  # a gesture, an expression, identifying itself
-SWAY = _share(0.25, 1 - 1 / 3 - 0.4, 0.1)  # the head following the voice it plays
-
-
-def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> Pose:
+def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = CEILING) -> Pose:
     """The pose `dt` seconds on from `current`, moving to `target` in a straight line, no axis faster than `speeds`."""
 
     def step(now: float, wanted: float, speed: float) -> float:
@@ -145,7 +143,7 @@ def toward(current: Pose, target: Pose, dt: float, speeds: Speeds = SPEEDS) -> P
     return Pose(roll, pitch, yaw, z, (right, left))
 
 
-def travel_s(start: Pose, end: Pose, speeds: Speeds = SPEEDS) -> float:
+def travel_s(start: Pose, end: Pose, speeds: Speeds = CEILING) -> float:
     """How long going from `start` to `end` takes when no axis moves faster than `speeds`."""
     return max(abs(b - a) / speed for a, b, speed in zip(axes(start), axes(end), per_axis(speeds), strict=True))
 
@@ -175,7 +173,7 @@ def base(stance: Stance) -> Pose:
 
 
 def attitude(behavior: Behavior, t: float, stance: Stance) -> Pose:
-    """The attitude's motion over the stance, at `t`: slow (under `SLOW`), and of the head only as far as it rose;
+    """The attitude's motion over the stance, at `t`: slow, and of the head only as far as it rose;
     asleep or not, it breathes."""
     breath = Pose(z=0.6 * math.sin(2 * math.pi * 0.25 * t))
     if behavior is Behavior.LISTENING:  # leaning in, the antennas open
@@ -191,7 +189,7 @@ def attitude(behavior: Behavior, t: float, stance: Stance) -> Pose:
 
 def sway(loudness: float, t: float) -> Pose:
     """The head following the voice it plays: `loudness` from 0 (silence) to 1, changing no faster than
-    `LOUDNESS_RATE` per second; each axis an oscillator of its own, under `SWAY` whatever the loudness does."""
+    `LOUDNESS_RATE` per second; each axis an oscillator of its own."""
     return Pose(
         roll=_SWAY_ROLL * loudness * math.sin(2 * math.pi * 1.3 * t + 0.4),
         pitch=_SWAY_PITCH * loudness * math.sin(2 * math.pi * 1.1 * t),
@@ -201,8 +199,7 @@ def sway(loudness: float, t: float) -> Pose:
 
 
 LOUDNESS_RATE = 3.0  # per second: from silence to full voice in a third of a second
-# How far the voice sways the head (degrees, mm): a look, not a speed. Amplitude x (2 pi f + LOUDNESS_RATE) stays
-# under `SWAY` at the present `SPEEDS` (the tests check it), and further under it once they are raised.
+# How far the voice sways the head (degrees, mm).
 _SWAY_PITCH = 1.4
 _SWAY_ROLL = 0.7
 _SWAY_YAW = 2.0
@@ -234,25 +231,26 @@ class Clip:
         return _sample(self.samples, age * CLIP_HZ) if 0 <= age < self.duration else ZERO
 
 
-def keyframes(*offsets: Pose, holds: Sequence[float] = ()) -> Clip:
-    """A move through `offsets`, from zero and back to zero, each stretch in minimum jerk and timed so that no axis
-    goes faster than `MOVES`; `holds[i]` seconds still on the i-th offset."""
+def keyframes(*offsets: Pose, holds: Sequence[float] = (), stroke_s: float = STROKE_S) -> Clip:
+    """A move through `offsets`, from zero and back to zero, each stroke in minimum jerk at `GESTURE_PACE` and in
+    `stroke_s` at least (a slow move is slow by its look, not by a cap); `holds[i]` seconds still on the i-th offset."""
     stops = [ZERO, *offsets, ZERO]
     samples = [ZERO]
     for i, (a, b) in enumerate(itertools.pairwise(stops)):
-        samples += _ramp(a, b)
+        samples += _ramp(a, b, stroke_s)
         if i < len(holds):
             samples += [b] * round(holds[i] * CLIP_HZ)
     return Clip(tuple(samples))
 
 
-def _ramp(a: Pose, b: Pose) -> list[Pose]:
-    """From `a` (left out) to `b` in minimum jerk, timed so that no axis goes faster than `MOVES`."""
-    steps = max(2, math.ceil(MIN_JERK_PEAK * travel_s(a, b, MOVES) * CLIP_HZ))
-    return [_lerp(a, b, _min_jerk(k / steps)) for k in range(1, steps + 1)]
+def _ramp(a: Pose, b: Pose, stroke_s: float = STROKE_S) -> list[Pose]:
+    """From `a` (left out) to `b` in minimum jerk, at `GESTURE_PACE` on average and in `stroke_s` at least."""
+    steps = max(2, math.ceil(max(stroke_s, travel_s(a, b, GESTURE_PACE)) * CLIP_HZ))
+    return [_lerp(a, b, min_jerk(k / steps)) for k in range(1, steps + 1)]
 
 
-def _min_jerk(s: float) -> float:
+def min_jerk(s: float) -> float:
+    """From 0 to 1 as `s` goes from 0 to 1, starting and ending still."""
     return s * s * s * (10 - 15 * s + 6 * s * s)
 
 
@@ -264,16 +262,16 @@ GESTURES: dict[Gesture, Clip] = {
     Gesture.SHAKE: keyframes(*[Pose(yaw=5, antennas=(-0.2, -0.2)), Pose(yaw=-5, antennas=(0.2, 0.2))] * 2),
 }
 
-# The expressions drawn by hand; a recording of Pollen's that fits replaces one (`fitted`).
+# The expressions drawn by hand; a recording of Pollen's within reach replaces one (`recorded`).
 EXPRESSIONS: dict[Expression, Clip] = {
     Expression.JOY: keyframes(
         Pose(roll=4, pitch=-4, z=3, antennas=(-0.5, 0.5)),
         Pose(roll=-4, pitch=-4, z=3, antennas=(-0.6, 0.6)),
         Pose(roll=4, pitch=-4, z=3, antennas=(-0.5, 0.5)),
     ),
-    Expression.SIGH: keyframes(Pose(pitch=8, z=-4, antennas=(0.4, -0.4)), holds=[0.5]),
-    Expression.THOUGHTFUL: keyframes(Pose(roll=8, yaw=8, pitch=-4, antennas=(-0.5, 0.0)), holds=[0.8]),
-    Expression.WHISPER: keyframes(Pose(pitch=5, yaw=-6, z=-3, antennas=(0.15, -0.15)), holds=[0.6]),
+    Expression.SIGH: keyframes(Pose(pitch=8, z=-4, antennas=(0.4, -0.4)), holds=[0.5], stroke_s=0.7),
+    Expression.THOUGHTFUL: keyframes(Pose(roll=8, yaw=8, pitch=-4, antennas=(-0.5, 0.0)), holds=[0.8], stroke_s=0.4),
+    Expression.WHISPER: keyframes(Pose(pitch=5, yaw=-6, z=-3, antennas=(0.15, -0.15)), holds=[0.6], stroke_s=0.4),
     Expression.EXCITED: keyframes(
         Pose(pitch=-6, z=5, antennas=(-0.6, 0.6)),
         Pose(pitch=-6, z=5, antennas=(-0.3, 0.9)),
@@ -282,47 +280,19 @@ EXPRESSIONS: dict[Expression, Clip] = {
     Expression.AHEM: keyframes(Pose(pitch=4), ZERO, Pose(pitch=4)),
 }
 
-# A recording plays only when its head moves at least this much of its size once fitted: smaller, it would show
-# nothing of what was recorded, and the move drawn by hand stays.
-MIN_FIT = 0.5
-FIT_REACH = Limits(angle_deg=15.0, z_mm=8.0, antenna_rad=0.8)  # how far a recording may take the head from its pose
-SMOOTH_SAMPLES = 5  # a recording is averaged over this many samples (100 ms): the jitter of a hand-guided recording
 
-
-def fitted(samples: Sequence[Pose], rate: float, sound: Sound | None = None) -> Clip | None:
-    """A recorded move (`samples` taken `rate` times a second, absolute poses) as a `Clip`: offsets from its first pose,
-    smoothed, resampled at `CLIP_HZ`, and scaled down until it stays within `FIT_REACH` and `MOVES`, the turns of the
-    head as one (its shape kept), its height and the antennas apart; then back to zero in minimum jerk. `None` when
-    the turns of the head would keep less than `MIN_FIT` of their size."""
+def recorded(samples: Sequence[Pose], rate: float, sound: Sound | None = None, reach: Limits = LIMITS) -> Clip | None:
+    """A recorded move (`samples` taken `rate` times a second, absolute poses) as a `Clip`, played as recorded: offsets
+    from its first pose, resampled at `CLIP_HZ`, then back to zero in minimum jerk. `None` when it takes the head or
+    the antennas further than `reach` from where they were: clamped, it would not be what was recorded."""
     if len(samples) < 2:
         return None
     relative = [p - samples[0] for p in samples]
-    half = SMOOTH_SAMPLES // 2
-    smooth = [_mean(relative[max(0, i - half) : i + half + 1]) for i in range(len(relative))]
-    smooth = [p - smooth[0] for p in smooth]  # from zero
-    count = math.floor((len(smooth) - 1) / rate * CLIP_HZ) + 1
-    resampled = [_sample(smooth, k * rate / CLIP_HZ) for k in range(count)]
-
-    def fit(group: Sequence[int], reach: float, speed: float) -> float:
-        values = [[axes(p)[i] for i in group] for p in resampled]
-        widest = max(abs(v) for row in values for v in row)
-        fastest = max(abs(b - a) * CLIP_HZ for r, s in itertools.pairwise(values) for a, b in zip(r, s, strict=True))
-        return min(1.0, reach / widest if widest else 1.0, speed / fastest if fastest else 1.0)
-
-    turns = fit((0, 1, 2), FIT_REACH.angle_deg, MOVES.angle_deg_s)
-    if turns < MIN_FIT:
+    count = math.floor((len(relative) - 1) / rate * CLIP_HZ) + 1
+    clip = [_sample(relative, k * rate / CLIP_HZ) for k in range(count)]
+    if any(p != p.clamped(reach) for p in clip):
         return None
-    height = fit((3,), FIT_REACH.z_mm, MOVES.z_mm_s)
-    antennas = fit((4, 5), FIT_REACH.antenna_rad, MOVES.antenna_rad_s)
-    scaled = [p.scaled(turns, height, antennas) for p in resampled]
-    return Clip((*scaled, *_ramp(scaled[-1], ZERO)), sound)
-
-
-def _mean(poses: Sequence[Pose]) -> Pose:
-    total = ZERO
-    for p in poses:
-        total = total + p
-    return total.scaled(1 / len(poses))
+    return Clip((*clip, *_ramp(clip[-1], ZERO)), sound)
 
 
 def _sample(poses: Sequence[Pose], position: float) -> Pose:
@@ -333,6 +303,6 @@ def _sample(poses: Sequence[Pose], position: float) -> Pose:
 
 @dataclass(frozen=True, slots=True)
 class Vocabulary:
-    """The robot's expressions: Pollen's recordings where they fit, with their sounds; drawn otherwise."""
+    """The robot's expressions: Pollen's recordings chosen and within reach, with their sounds; drawn otherwise."""
 
     expressions: Mapping[Expression, Clip] = field(default_factory=lambda: EXPRESSIONS)

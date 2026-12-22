@@ -51,18 +51,19 @@ word is the household's. The Reachy Mini has no button of its own to wake it.
 In the conversations that go through it, the assistant has one tool to move the robot, `emote`:
 yes (a nod), no (shaking its head), joy, excited, thoughtful, sigh, whisper or ahem. Its description
 tells the model it is a small robot in the room. The robot already looks at whoever speaks, and its
-volume is the SDK's own `volume` tool. Each move is a target like any other: within the same limits
-and speeds, and stopped by the emergency stop. A move answers once it has been shown, or fails when
+volume is the SDK's own `volume` tool. Each move is a target like any other: within the same limits,
+and stopped by the emergency stop. A move answers once it has been shown, or fails when
 it could not be shown to its end: motors off, link lost, or another move in its place.
 
-Every move goes from still back to still in minimum jerk, under its share of the speed limits (the
-attitude, the moves and the voice's sway add up to them), so the safety layer never has to crush one.
-Joy, excited, thoughtful and sigh play Pollen's recorded emotions
+The robot moves at the speed it allows: no speed limit of our own, only what its motors can do. Every
+move goes from still back to still, and a target that jumps (one move replacing another, a late
+frame, the first after waking) is joined smoothly in 0.3 s, never sent as a jump. Joy, excited and
+thoughtful play Pollen's recorded emotions
 ([reachy-mini-emotions-library](https://huggingface.co/datasets/pollen-robotics/reachy-mini-emotions-library),
-from the cache the daemon fills, else downloaded once) with their sounds, scaled into the limits: most
-of that library moves two to ten times faster than they allow, and a recording that would keep less
-than half of its motion is not used. Without the library, the drawn moves play. A move's sound never
-plays over the voice.
+from the cache the daemon fills, else downloaded once) as recorded, at their own speed, with their
+sounds: a light laugh, looking up for an idea, amazement. Most of the library takes the head further
+than the robot's limits from where it is, and is not used. Without the library, and for sigh, whisper
+and ahem, the drawn moves play. A move's sound never plays over the voice.
 
 ## Attending to the person
 
@@ -73,7 +74,7 @@ From then on, only that person: a voice close to them moves them (they walk), an
 speech-gated, until it sleeps, then listens all around again. Once the exchange goes on, the head turns
 to them, then onto their face when it has a camera (`--camera`). The faces are found on the robot
 (Pollen's YuNet detector, fetched once from Hugging Face); no image or sound leaves it for this. The
-head only turns (the body never does), within its usual limits and speed. While it speaks, it does
+head only turns (the body never does), within its usual limits. While it speaks, it does
 not follow voices (its own comes from its speaker). Asleep, it reads nothing and looks ahead. Without
 the array (the simulator, or the driver on another machine than the robot's USB), the head keeps its
 usual attitudes.
