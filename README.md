@@ -36,7 +36,7 @@ room without sending a sound.
 | The conversation goes on | the head comes up and turns to the person who woke it (Nestor says when) |
 | Anything else in use | head up: in a call, watched through its camera, taking a picture, or moving for the assistant |
 | Listening, thinking, speaking | as Nestor says; while its voice plays, the head sways with it |
-| Heard, at work on it; done; no answer | the SDK's short sounds, no gesture (`--no-heard-cue`: none while at work) |
+| Done; no answer | the SDK's short sounds, no gesture |
 
 ```bash
 nestor-reachy run --room salon --wake-word Reachy --wake-variants Ritchie   # only until Nestor gives its word
